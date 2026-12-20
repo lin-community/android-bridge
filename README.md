@@ -74,11 +74,11 @@ Or use `android_bridge.RunCli()` / `android_bridge.RunGenerator()`, configurable
 Lin natively cross-compiles 16KB page-aligned Bionic-linked Android shared libraries with zero Android NDK needed for the Lin core itself:
 
 ```bash
-lin build . --target aarch64-android --shared -o src/main/jniLibs/arm64-v8a/liblin_bridge.so
-lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_bridge.so
+lin build . --target aarch64-android --shared -o src/main/jniLibs/arm64-v8a/liblin_bridge_core.so
+lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_bridge_core.so
 ```
 
-See `templates/android/` (`build.gradle.kts`, `CMakeLists.txt`, `build-android.sh`) for a ready-to-use Android Library + CMake JNI setup.
+`templates/android/CMakeLists.txt` imports `liblin_bridge_core.so` and builds the generated `lin_bridge_jni.c` shim into `liblin_bridge.so`, so Kotlin's `System.loadLibrary("lin_bridge")` loads the JNI entrypoints and transitively loads the Lin core `.so`. See `templates/android/` (`build.gradle.kts`, `CMakeLists.txt`, `build-android.sh`) for the complete Android Library + CMake JNI setup.
 
 ## Programmatic API
 
