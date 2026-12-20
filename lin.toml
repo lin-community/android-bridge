@@ -1,6 +1,6 @@
 [package]
 name = "android-bridge"
-version = "0.1.1"
+version = "0.1.2"
 lin = ">=0.19.1"
 entry = "src"
 description = "Pure-Lin std.gen Android JNI & Kotlin bridge generator with Gradle/NDK starter template for 16KB-aligned Android shared libraries."
