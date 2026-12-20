@@ -895,3 +895,230 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 	t.Assert(bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"Lcom/acme/net/Payload;\")"))
 	t.Assert(!bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"[B\")"))
 }
+
+@Test
+fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.Test) {
+	// 1. JNI signatures for arrays, nested classes, and generic erasure
+	let pkg = "com/acme/sdk"
+	t.Equal(JniTypeSignatureForJvm("ByteArray", pkg), "[B")
+	t.Equal(JniTypeSignatureForJvm("IntArray", pkg), "[I")
+	t.Equal(JniTypeSignatureForJvm("Array<String>", pkg), "[Ljava/lang/String;")
+	t.Equal(JniTypeSignatureForJvm("Array<ByteArray>", pkg), "[[B")
+	t.Equal(JniTypeSignatureForJvm("Array<Int>", pkg), "[Ljava/lang/Integer;")
+	t.Equal(JniTypeSignatureForJvm("Outer.Inner", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("Outer$Inner", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("Outer<Int>.Inner<String>", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("List<String>", pkg), "Ljava/util/List;")
+	t.Equal(JniTypeSignatureForJvm("Map<String, List<Int>>", pkg), "Ljava/util/Map;")
+	t.Equal(JniTypeSignatureForJvm("Box<Vec2>", pkg), "Lcom/acme/sdk/Box;")
+	t.Equal(JniTypeSignatureForJvm("java.lang.String", pkg), "Ljava/lang/String;")
+
+	let reprCStruct = BridgeStruct{
+		name: "Vec2"
+		kotlinName: "Vec2"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/lib.lin"
+		line: 1
+		fields: []
+	}
+	let serStruct = BridgeStruct{
+		name: "Packet"
+		kotlinName: "Packet"
+		isReprC: false
+		isSerialize: true
+		doc: ""
+		file: "src/lib.lin"
+		line: 2
+		fields: []
+	}
+	let structs = [reprCStruct, serStruct]
+	let methodFn = BridgeFunc{
+		linName: "Process"
+		cSymbol: "lin_process"
+		kotlinName: "process"
+		doc: ""
+		file: "src/lib.lin"
+		line: 10
+		params: [BridgeParam{
+		name: "v"
+		kotlinName: "v"
+		typ: .Struct("Vec2")
+		rawType: "Vec2"
+	}, BridgeParam{
+		name: "p"
+		kotlinName: "p"
+		typ: .Struct("Packet")
+		rawType: "Packet"
+	}, BridgeParam{
+		name: "raw"
+		kotlinName: "raw"
+		typ: .Bytes
+		rawType: "List[U8]"
+	}, BridgeParam{
+		name: "tag"
+		kotlinName: "tag"
+		typ: .String
+		rawType: "String"
+	}]
+		retType: .Enum("StatusCode")
+		rawRetType: "StatusCode"
+	}
+	t.Equal(JniMethodSignature(methodFn, pkg, structs), "(Lcom/acme/sdk/Vec2;[B[BLjava/lang/String;)I")
+	t.Equal(JniFieldSignature(.Struct("Packet"), pkg, structs), "Lcom/acme/sdk/Packet;")
+	t.Equal(JniFieldSignature(.Enum("StatusCode"), pkg, structs), "Lcom/acme/sdk/StatusCode;")
+
+	// 2. Empty interface produces valid JNI C and Kotlin wrapper
+	let emptySnap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "empty_android"
+		modules: []
+		structs: []
+		enums: []
+		functions: []
+	}
+	let emptyBundle = Generate(emptySnap, Options{
+		packageName: "com.acme.empty"
+		className: "EmptyBridge"
+		libName: "empty_core"
+	})
+	t.Assert(!emptyBundle.model.HasErrors())
+	t.Assert(emptyBundle.jniC.Contains("JNI_OnLoad"))
+	t.Assert(emptyBundle.kotlin.Contains("object EmptyBridge {"))
+
+	// 3. Kotlin hard keyword conflicts in methods, params, struct fields, and enum variants + nullable raw ptrs
+	let kwSrc = """
+		@ReprC
+		pub enum(I32) KwMode {
+			object = 0
+			when = 1
+		}
+
+		@ReprC
+		pub struct KwData {
+			pub let val: I64
+			pub var: Bool
+			pub in: I32
+		}
+
+		@Export("lin_kw_op")
+		@AndroidExport(name: "fun")
+		pub fun KwOp(class: I64, is: Bool, ptr: ?*U8) -> I64 {
+			class
+		}
+		"""
+	let kwBundle = GenerateFromSource("src/kw.lin", kwSrc, Options{ packageName: "com.acme.kw"; className: "KwBridge"; libName: "kw_lib" })
+	t.Assert(!kwBundle.model.HasErrors())
+	t.Assert(kwBundle.kotlin.Contains("    `object`(0),\n"))
+	t.Assert(kwBundle.kotlin.Contains("    `when`(1);\n"))
+	t.Assert(kwBundle.kotlin.Contains("    val `val`: Long,\n"))
+	t.Assert(kwBundle.kotlin.Contains("    var `var`: Boolean,\n"))
+	t.Assert(kwBundle.kotlin.Contains("    var `in`: Int\n"))
+	t.Assert(kwBundle.kotlin.Contains("external fun `fun`(`class`: Long, `is`: Boolean, ptr: Long): Long"))
+
+	// 4. Optional scalar, callback, multi-return tuple, and duplicate type diagnostics
+	let badSrc = """
+		@ReprC
+		pub struct DupS {
+			pub a: I32
+		}
+
+		@ReprC
+		pub struct DupS {
+			pub b: I32
+		}
+
+		@Export("lin_bad_opt")
+		pub fun BadOpt(x: ?I32, cb: Func(I32) -> I32) -> (I32, I32) {
+			(0, 0)
+		}
+		"""
+	let badBundle = GenerateFromSource("src/bad_edge.lin", badSrc, Options.Default())
+	t.Assert(badBundle.model.HasErrors())
+	var sawDupStruct = false
+	var sawOpt = false
+	var sawCb = false
+	var sawTuple = false
+	for d in badBundle.model.diagnostics {
+		if d.message.Contains("duplicate exported Android struct name") {
+			sawDupStruct = true
+		}
+		if d.message.Contains("\"?I32\"") {
+			sawOpt = true
+		}
+		if d.message.Contains("Func(I32)") {
+			sawCb = true
+		}
+		if d.message.Contains("(I32, I32)") {
+			sawTuple = true
+		}
+	}
+	t.Assert(sawDupStruct)
+	t.Assert(sawOpt)
+	t.Assert(sawCb)
+	t.Assert(sawTuple)
+
+	// 5. Round-trip determinism across reordered declarations
+	let src1 = """
+		@ReprC
+		pub struct First {
+			pub a: I32
+		}
+
+		@ReprC
+		pub struct Second {
+			pub b: I64
+		}
+
+		@Export("lin_f1")
+		pub fun F1(x: First) -> First { x }
+
+		@Export("lin_f2")
+		pub fun F2(y: Second) -> Second { y }
+		"""
+	let src2 = """
+		@Export("lin_f2")
+		pub fun F2(y: Second) -> Second { y }
+
+		@ReprC
+		pub struct Second {
+			pub b: I64
+		}
+
+		@Export("lin_f1")
+		pub fun F1(x: First) -> First { x }
+
+		@ReprC
+		pub struct First {
+			pub a: I32
+		}
+		"""
+	let r1 = GenerateFromSource("src/r1.lin", src1, Options.Default())
+	let r2 = GenerateFromSource("src/r2.lin", src2, Options.Default())
+	t.Equal(r1.jniC, r2.jniC)
+	t.Equal(r1.kotlin, r2.kotlin)
+}
+
+@Bench
+fun BenchAndroidBridgeCodegen(b: ^testing.Bench) {
+	let src = """
+		@ReprC
+		pub struct Rect {
+			pub width: I32
+			pub height: I32
+		}
+
+		@Export("lin_area")
+		pub fun Area(r: Rect) -> I64 { (r.width as I64) * (r.height as I64) }
+
+		@Export("lin_echo")
+		pub fun Echo(s: String) -> String { s }
+		"""
+	let opts = Options.Default()
+	let model = ExtractModelFromSource("src/bench.lin", src, opts)
+	b.Iter(() => {
+		let out = GenerateFromModel(model, opts)
+		b.Keep(out.jniC.Len() + out.kotlin.Len())
+	})
+}

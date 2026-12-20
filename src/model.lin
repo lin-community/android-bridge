@@ -395,6 +395,12 @@ pub fun ParseBridgeType(linType: String, knownStructs: Set[String], knownEnums: 
 		s = aliasMap.GetOr(s, s)
 	}
 
+	if s.StartsWith("?") {
+		let inner = s.Slice(1, s.Len()).Trim()
+		if inner.StartsWith("*") { return .RawPtr(inner.Slice(1, inner.Len()).Trim()) }
+		return .Unsupported(s)
+	}
+
 	if s.StartsWith("*") { return .RawPtr(s.Slice(1, s.Len()).Trim()) }
 
 	if s == "List[U8]" || s == "Slice[U8]" { return .Bytes }
