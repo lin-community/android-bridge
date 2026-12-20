@@ -258,22 +258,22 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("ReprC", []), MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "x"
-		line: 6
-		typ: "F64"
-		resolvedType: "F64"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}, gen.FieldInfo{
-		name: "y"
-		line: 7
-		typ: "F64"
-		resolvedType: "F64"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}]
+			name: "x"
+			line: 6
+			typ: "F64"
+			resolvedType: "F64"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "y"
+			line: 7
+			typ: "F64"
+			resolvedType: "F64"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
 	}
 
 	let payloadStruct = gen.StructInfo{
@@ -285,22 +285,22 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "id"
-		line: 13
-		typ: "I64"
-		resolvedType: "I64"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "body"
-		line: 14
-		typ: "List[U8]"
-		resolvedType: "List[U8]"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}]
+			name: "id"
+			line: 13
+			typ: "I64"
+			resolvedType: "I64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "body"
+			line: 14
+			typ: "List[U8]"
+			resolvedType: "List[U8]"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
 	}
 
 	let statusEnum = gen.EnumInfo{
@@ -326,20 +326,20 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_add_numbers")]), MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "a"
-		typ: "I64"
-		resolvedType: "I64"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}, gen.ParamInfo{
-		name: "b"
-		typ: "I64"
-		resolvedType: "I64"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "a"
+			typ: "I64"
+			resolvedType: "I64"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}, gen.ParamInfo{
+			name: "b"
+			typ: "I64"
+			resolvedType: "I64"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "I64"
 		resolvedRetType: "I64"
 	}
@@ -355,13 +355,13 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_greet_user")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "name"
-		typ: "String"
-		resolvedType: "String"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "name"
+			typ: "String"
+			resolvedType: "String"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "String"
 		resolvedRetType: "String"
 	}
@@ -377,13 +377,13 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_hash_bytes")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "data"
-		typ: "List[U8]"
-		resolvedType: "List[U8]"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "data"
+			typ: "List[U8]"
+			resolvedType: "List[U8]"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "List[U8]"
 		resolvedRetType: "List[U8]"
 	}
@@ -399,20 +399,20 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_scale_vec")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "v"
-		typ: "Vec2"
-		resolvedType: "Vec2"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}, gen.ParamInfo{
-		name: "factor"
-		typ: "F32"
-		resolvedType: "F32"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "v"
+			typ: "Vec2"
+			resolvedType: "Vec2"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}, gen.ParamInfo{
+			name: "factor"
+			typ: "F32"
+			resolvedType: "F32"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "Vec2"
 		resolvedRetType: "Vec2"
 	}
@@ -428,20 +428,20 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_check_status")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "in"
-		typ: "StatusCode"
-		resolvedType: "StatusCode"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}, gen.ParamInfo{
-		name: "strict"
-		typ: "Bool"
-		resolvedType: "Bool"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "in"
+			typ: "StatusCode"
+			resolvedType: "StatusCode"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}, gen.ParamInfo{
+			name: "strict"
+			typ: "Bool"
+			resolvedType: "Bool"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "StatusCode"
 		resolvedRetType: "StatusCode"
 	}
@@ -507,12 +507,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 	t.Assert(kt.Contains("package com.acme.my_app"))
 	t.Assert(kt.Contains("enum class StatusCode(val rawValue: Int)"))
 	t.Assert(kt.Contains("fun fromRaw(value: Int): StatusCode"))
-	t.Assert(kt.Contains("""
-		data class Vec2(
-		    var x: Double,
-		    var y: Double
-		)
-		"""))
+	t.Assert(kt.Contains("data class Vec2(\n    var x: Double,\n    var y: Double\n)"))
 	t.Assert(kt.Contains("""
 		data class Packet(
 		    val id: Long,
@@ -588,13 +583,13 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_bad_map")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "m"
-		typ: "Map[String, I32]"
-		resolvedType: "Map[String, I32]"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "m"
+			typ: "Map[String, I32]"
+			resolvedType: "Map[String, I32]"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "Unit"
 		resolvedRetType: "Unit"
 	}
@@ -896,22 +891,22 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "immutableId"
-		line: 6
-		typ: "I64"
-		resolvedType: "I64"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "mutableCount"
-		line: 7
-		typ: "I32"
-		resolvedType: "I32"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}]
+			name: "immutableId"
+			line: 6
+			typ: "I64"
+			resolvedType: "I64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "mutableCount"
+			line: 7
+			typ: "I32"
+			resolvedType: "I32"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
 	}
 	let outerReprC = gen.StructInfo{
 		name: "Envelope"
@@ -922,14 +917,14 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "payload"
-		line: 13
-		typ: "Payload"
-		resolvedType: "Payload"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}]
+			name: "payload"
+			line: 13
+			typ: "Payload"
+			resolvedType: "Payload"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}]
 	}
 	let fnSend = gen.FuncInfo{
 		owner: ""
@@ -942,13 +937,13 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_env")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "env"
-		typ: "Envelope"
-		resolvedType: "Envelope"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "env"
+			typ: "Envelope"
+			resolvedType: "Envelope"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "Unit"
 		resolvedRetType: "Unit"
 	}
@@ -1008,22 +1003,22 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "x"
-		line: 6
-		typ: "F64"
-		resolvedType: "F64"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "y"
-		line: 7
-		typ: "F64"
-		resolvedType: "F64"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}]
+			name: "x"
+			line: 6
+			typ: "F64"
+			resolvedType: "F64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "y"
+			line: 7
+			typ: "F64"
+			resolvedType: "F64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}]
 	}
 	let payload = gen.StructInfo{
 		name: "Payload"
@@ -1034,22 +1029,22 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "id"
-		line: 11
-		typ: "I64"
-		resolvedType: "I64"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "body"
-		line: 12
-		typ: "List[U8]"
-		resolvedType: "List[U8]"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}]
+			name: "id"
+			line: 11
+			typ: "I64"
+			resolvedType: "I64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "body"
+			line: 12
+			typ: "List[U8]"
+			resolvedType: "List[U8]"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
 	}
 	let envelope = gen.StructInfo{
 		name: "Envelope"
@@ -1060,62 +1055,62 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-		name: "payload"
-		line: 16
-		typ: "Payload"
-		resolvedType: "Payload"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "status"
-		line: 17
-		typ: "Status"
-		resolvedType: "Status"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}, gen.FieldInfo{
-		name: "inner"
-		line: 18
-		typ: "Vec2"
-		resolvedType: "Vec2"
-		vis: "pub"
-		isLet: true
-		attrs: []
-	}, gen.FieldInfo{
-		name: "label"
-		line: 19
-		typ: "String"
-		resolvedType: "String"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}, gen.FieldInfo{
-		name: "data"
-		line: 20
-		typ: "List[U8]"
-		resolvedType: "List[U8]"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}, gen.FieldInfo{
-		name: "flag"
-		line: 21
-		typ: "Bool"
-		resolvedType: "Bool"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}, gen.FieldInfo{
-		name: "raw"
-		line: 22
-		typ: "*U8"
-		resolvedType: "*U8"
-		vis: "pub"
-		isLet: false
-		attrs: []
-	}]
+			name: "payload"
+			line: 16
+			typ: "Payload"
+			resolvedType: "Payload"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "status"
+			line: 17
+			typ: "Status"
+			resolvedType: "Status"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "inner"
+			line: 18
+			typ: "Vec2"
+			resolvedType: "Vec2"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "label"
+			line: 19
+			typ: "String"
+			resolvedType: "String"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "data"
+			line: 20
+			typ: "List[U8]"
+			resolvedType: "List[U8]"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "flag"
+			line: 21
+			typ: "Bool"
+			resolvedType: "Bool"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "raw"
+			line: 22
+			typ: "*U8"
+			resolvedType: "*U8"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
 	}
 	let fnSend = gen.FuncInfo{
 		owner: ""
@@ -1128,20 +1123,20 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_envelope")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "envelope"
-		typ: "Envelope"
-		resolvedType: "Envelope"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}, gen.ParamInfo{
-		name: "status"
-		typ: "Status"
-		resolvedType: "Status"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "envelope"
+			typ: "Envelope"
+			resolvedType: "Envelope"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}, gen.ParamInfo{
+			name: "status"
+			typ: "Status"
+			resolvedType: "Status"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "Envelope"
 		resolvedRetType: "Envelope"
 	}
@@ -1156,13 +1151,13 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("Export", [MakePosArg("lin_echo_status")])]
 		typeParams: []
 		params: [gen.ParamInfo{
-		name: "status"
-		typ: "Status"
-		resolvedType: "Status"
-		isVar: false
-		isSelf: false
-		isVariadic: false
-	}]
+			name: "status"
+			typ: "Status"
+			resolvedType: "Status"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
 		retType: "Status"
 		resolvedRetType: "Status"
 	}
@@ -1358,26 +1353,26 @@ fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.
 		file: "src/lib.lin"
 		line: 10
 		params: [BridgeParam{
-		name: "v"
-		kotlinName: "v"
-		typ: .Struct("Vec2")
-		rawType: "Vec2"
-	}, BridgeParam{
-		name: "p"
-		kotlinName: "p"
-		typ: .Struct("Packet")
-		rawType: "Packet"
-	}, BridgeParam{
-		name: "raw"
-		kotlinName: "raw"
-		typ: .Bytes
-		rawType: "List[U8]"
-	}, BridgeParam{
-		name: "tag"
-		kotlinName: "tag"
-		typ: .String
-		rawType: "String"
-	}]
+			name: "v"
+			kotlinName: "v"
+			typ: .Struct("Vec2")
+			rawType: "Vec2"
+		}, BridgeParam{
+			name: "p"
+			kotlinName: "p"
+			typ: .Struct("Packet")
+			rawType: "Packet"
+		}, BridgeParam{
+			name: "raw"
+			kotlinName: "raw"
+			typ: .Bytes
+			rawType: "List[U8]"
+		}, BridgeParam{
+			name: "tag"
+			kotlinName: "tag"
+			typ: .String
+			rawType: "String"
+		}]
 		retType: .Enum("StatusCode")
 		rawRetType: "StatusCode"
 	}
@@ -1529,13 +1524,13 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		file: "src/override.lin"
 		line: 1
 		fields: [BridgeField{
-		name: "x"
-		kotlinName: "x"
-		typ: .I32
-		rawType: "I32"
-		isLet: true
-		line: 2
-	}]
+			name: "x"
+			kotlinName: "x"
+			typ: .I32
+			rawType: "I32"
+			isLet: true
+			line: 2
+		}]
 	}
 	let rawStatus = BridgeEnum{
 		name: "RawStatus"
@@ -1556,20 +1551,20 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		file: "src/override.lin"
 		line: 20
 		fields: [BridgeField{
-		name: "point"
-		kotlinName: "point"
-		typ: .Struct("RawPoint")
-		rawType: "RawPoint"
-		isLet: true
-		line: 21
-	}, BridgeField{
-		name: "status"
-		kotlinName: "status"
-		typ: .Enum("RawStatus")
-		rawType: "RawStatus"
-		isLet: false
-		line: 22
-	}]
+			name: "point"
+			kotlinName: "point"
+			typ: .Struct("RawPoint")
+			rawType: "RawPoint"
+			isLet: true
+			line: 21
+		}, BridgeField{
+			name: "status"
+			kotlinName: "status"
+			typ: .Enum("RawStatus")
+			rawType: "RawStatus"
+			isLet: false
+			line: 22
+		}]
 	}
 	let fnEcho = BridgeFunc{
 		linName: "EchoHolder"
@@ -1579,21 +1574,21 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		file: "src/override.lin"
 		line: 30
 		params: [BridgeParam{
-		name: "holder"
-		kotlinName: "holder"
-		typ: .Struct("RawHolder")
-		rawType: "RawHolder"
-	}, BridgeParam{
-		name: "point"
-		kotlinName: "point"
-		typ: .Struct("RawPoint")
-		rawType: "RawPoint"
-	}, BridgeParam{
-		name: "status"
-		kotlinName: "status"
-		typ: .Enum("RawStatus")
-		rawType: "RawStatus"
-	}]
+			name: "holder"
+			kotlinName: "holder"
+			typ: .Struct("RawHolder")
+			rawType: "RawHolder"
+		}, BridgeParam{
+			name: "point"
+			kotlinName: "point"
+			typ: .Struct("RawPoint")
+			rawType: "RawPoint"
+		}, BridgeParam{
+			name: "status"
+			kotlinName: "status"
+			typ: .Enum("RawStatus")
+			rawType: "RawStatus"
+		}]
 		retType: .Struct("RawHolder")
 		rawRetType: "RawHolder"
 	}
