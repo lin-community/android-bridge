@@ -63,8 +63,21 @@ fun ReadU64LE(b: String, off: I64) -> I64 {
 }
 
 fun QuoteShellArg(s: String) -> String {
-	if os.HostOS() == "windows" { return "\"" + s + "\"" }
+	if os.HostOS() == "windows" {
+		let norm = s.Replace("/", "\\")
+		if norm.Contains(" ") { return "\"" + norm + "\"" }
+		return norm
+	}
 	"'" + s + "'"
+}
+
+fun RunShellCmd(cmd: String) -> I64 {
+	if os.HostOS() == "windows" {
+		// cmd.exe wraps `system()` through `cmd /c` and strips the outermost quotes,
+		// so quote the whole command when it starts with a quoted executable path.
+		return os.RunCmd("\"" + cmd + "\"")
+	}
+	os.RunCmd(cmd)
 }
 
 fun FindLocalLinBinary() -> String {
@@ -825,7 +838,7 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 
 	// 1. Run `lin check` to trigger `[[generators]]` (phase = "sem") via `std.gen`
 	let checkCmd = QuoteShellArg(linBin) + " check " + QuoteShellArg(appDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "std.gen phase=sem android-bridge generator must pass lin check")
+	t.Equal(RunShellCmd(checkCmd), 0, "std.gen phase=sem android-bridge generator must pass lin check")
 
 	let genC = fs.ReadText(appDir + "/generated/android/demo_android_jni.c").Ok() ?? ""
 	let genKt = fs.ReadText(appDir + "/generated/android/DemoBridge.kt").Ok() ?? ""
@@ -837,7 +850,7 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 	// 2. Cross-compile a real 16KB-aligned Android arm64-v8a `.so` via `lin build --target aarch64-android --shared`
 	let arm64So = tmp + "/libdemo_android_arm64.so"
 	let buildArmCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(appDir + "/src/lib.lin") + " --target aarch64-android --shared -o " + QuoteShellArg(arm64So)
-	t.Equal(os.RunCmd(buildArmCmd), 0, "lin build --target aarch64-android --shared must succeed")
+	t.Equal(RunShellCmd(buildArmCmd), 0, "lin build --target aarch64-android --shared must succeed")
 
 	let ab = fs.ReadText(arm64So).Ok() ?? ""
 	t.Assert(ab.Len() > 16384, "android arm64 .so should be non-empty")
@@ -858,7 +871,7 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 	// 3. Cross-compile Android x86_64 `.so` (emulator)
 	let x64So = tmp + "/libdemo_android_x64.so"
 	let buildX64Cmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(appDir + "/src/lib.lin") + " --target x86_64-android --shared -o " + QuoteShellArg(x64So)
-	t.Equal(os.RunCmd(buildX64Cmd), 0, "lin build --target x86_64-android --shared must succeed")
+	t.Equal(RunShellCmd(buildX64Cmd), 0, "lin build --target x86_64-android --shared must succeed")
 	let xb = fs.ReadText(x64So).Ok() ?? ""
 	t.Equal(ReadU16LE(xb, 16), 3) // ET_DYN
 	t.Equal(ReadU16LE(xb, 18), 62) // EM_X86_64
@@ -1302,7 +1315,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		return
 	}
 	let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
-	let rc = os.RunCmd(cmd)
+	let rc = RunShellCmd(cmd)
 	let errText = fs.ReadText(errPath).Ok() ?? ""
 	t.Assert(rc == 0, "generated JNI C must compile cleanly: " + errText)
 }
@@ -1772,7 +1785,7 @@ fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
 		return
 	}
 	let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
-	let rc = os.RunCmd(cmd)
+	let rc = RunShellCmd(cmd)
 	let errText = fs.ReadText(errPath).Ok() ?? ""
 	t.Assert(rc == 0, "generated JNI C for pointer self-reference must compile cleanly: " + errText)
 }
