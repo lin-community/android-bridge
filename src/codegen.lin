@@ -535,8 +535,7 @@ pub fun JniTypeSignatureForJvm(jvmType: String, pkgSlash: String) -> String {
 	}
 }
 
-/// Computes the JNI field signature matching the generated Kotlin `data class` property type.
-pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+fun JniFieldSignatureCore(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
 	match bt {
 		.Unit => "V"
 		.Bool => "Z"
@@ -548,19 +547,24 @@ pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[Bridge
 		.F64 => "D"
 		.String => "Ljava/lang/String;"
 		.Bytes => "[B"
-		.Enum(name) => JniClassDescriptor(pkgSlash, name)
+		.Enum(name) => JniClassDescriptor(pkgSlash, EnumTypeName(enums, name))
 		.Struct(name) => JniClassDescriptor(pkgSlash, StructTypeName(structs, name))
 		.Unsupported(_) => "V"
 	}
 }
 
+/// Computes the JNI field signature matching the generated Kotlin `data class` property type.
+/// Resolves struct aliases from `structs`; enum aliases need enum metadata, so prefer
+/// `JniFieldSignatureWithEnums` whenever raw enum names may map to `@AndroidExport(name: ...)`.
+pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	let noEnums: List[BridgeEnum] = []
+	JniFieldSignatureCore(bt, pkgSlash, structs, noEnums)
+}
+
 /// Computes the JNI field signature resolving both struct and enum aliases to effective Kotlin names.
+/// This is the canonical helper for generated field lookups and constructor descriptors.
 pub fun JniFieldSignatureWithEnums(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
-	match bt {
-		.Enum(name) => JniClassDescriptor(pkgSlash, EnumTypeName(enums, name))
-		.Struct(name) => JniClassDescriptor(pkgSlash, StructTypeName(structs, name))
-		_ => JniFieldSignature(bt, pkgSlash, structs)
-	}
+	JniFieldSignatureCore(bt, pkgSlash, structs, enums)
 }
 
 /// Computes the JNI method descriptor `(paramSigs)retSig` for the generated Kotlin `external fun`.
@@ -776,24 +780,44 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 	sb.Append("    if (cls == NULL) { return NULL; }\n")
 	sb.Append("    jmethodID ctor = (*env)->GetMethodID(env, cls, \"<init>\", \"" + ctorSig + "\");\n")
 	sb.Append("    if (ctor == NULL) { (*env)->DeleteLocalRef(env, cls); return NULL; }\n")
+	// Nested struct/enum marshals return JNI local refs; keep them in temporaries so they can
+	// be released after NewObject instead of leaking one local ref per field per call.
+	var fi: I64 = 0
+	for fld in st.fields {
+		match fld.typ {
+			.Enum(enRaw) => {
+				let enName = EnumTypeName(enums, enRaw)
+				sb.Append("    jobject arg" + I64ToString(fi) + " = lin_jni_enum_to_obj_" + enName + "(env, val->" + fld.name + ");\n")
+			}
+			.Struct(stRaw) => {
+				let stName = StructTypeName(structs, stRaw)
+				sb.Append("    jobject arg" + I64ToString(fi) + " = lin_jni_marshal_" + stName + "(env, &val->" + fld.name + ");\n")
+			}
+			_ => {}
+		}
+		fi += 1
+	}
 	sb.Append("    jobject obj = (*env)->NewObject(env, cls, ctor")
+	fi = 0
 	for fld in st.fields {
 		sb.Append(", ")
 		match fld.typ {
 			.Bool => sb.Append("(jboolean)(val->" + fld.name + " ? JNI_TRUE : JNI_FALSE)")
 			.RawPtr(_) => sb.Append("(jlong)(uintptr_t)(val->" + fld.name + ")")
-			.Enum(enRaw) => {
-				let enName = EnumTypeName(enums, enRaw)
-				sb.Append("lin_jni_enum_to_obj_" + enName + "(env, val->" + fld.name + ")")
-			}
-			.Struct(stRaw) => {
-				let stName = StructTypeName(structs, stRaw)
-				sb.Append("lin_jni_marshal_" + stName + "(env, &val->" + fld.name + ")")
-			}
+			.Enum(_) | .Struct(_) => sb.Append("arg" + I64ToString(fi))
 			_ => sb.Append("(" + JniTypeForBridgeType(fld.typ, structs) + ")(val->" + fld.name + ")")
 		}
+		fi += 1
 	}
 	sb.Append(");\n")
+	fi = 0
+	for fld in st.fields {
+		match fld.typ {
+			.Enum(_) | .Struct(_) => sb.Append("    if (arg" + I64ToString(fi) + " != NULL) { (*env)->DeleteLocalRef(env, arg" + I64ToString(fi) + "); }\n")
+			_ => {}
+		}
+		fi += 1
+	}
 	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
 	sb.Append("    return obj;\n")
 	sb.Append("}\n\n")

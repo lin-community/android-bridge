@@ -1137,6 +1137,8 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 	// Nested struct fields recursively unmarshal/marshal both non-ReprC and ReprC structs.
 	t.Assert(c.Contains("lin_jni_unmarshal_Payload(env, jv, &out->payload)"))
 	t.Assert(c.Contains("lin_jni_marshal_Payload(env, &val->payload)"))
+	t.Assert(c.Contains("jobject arg"))
+	t.Assert(c.Contains("(*env)->DeleteLocalRef(env, arg"))
 	t.Assert(c.Contains("lin_jni_unmarshal_Vec2(env, jv, &out->inner)"))
 	t.Assert(c.Contains("lin_jni_marshal_Vec2(env, &val->inner)"))
 	t.Assert(c.Contains("static bool lin_jni_unmarshal_Payload("))
@@ -1533,8 +1535,15 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	let bundle = GenerateFromModel(model, opts)
 	t.Assert(!bundle.model.HasErrors())
 	let pkgSlash = "com/acme/override"
+	// Legacy signature helper and enum-aware helper agree for canonical inputs and struct aliases;
+	// only the enum-aware helper can resolve raw enum aliases to their `@AndroidExport` name.
 	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), "Lcom/acme/override/KtPoint;")
+	t.Equal(JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs), "Lcom/acme/override/KtStatus;")
+	t.Equal(JniFieldSignature(.I64, pkgSlash, model.structs), JniFieldSignatureWithEnums(.I64, pkgSlash, model.structs, model.enums))
+	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), JniFieldSignatureWithEnums(.Struct("RawPoint"), pkgSlash, model.structs, model.enums))
+	t.Equal(JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs), JniFieldSignatureWithEnums(.Enum("KtStatus"), pkgSlash, model.structs, model.enums))
 	t.Equal(JniFieldSignatureWithEnums(.Enum("RawStatus"), pkgSlash, model.structs, model.enums), "Lcom/acme/override/KtStatus;")
+	t.Equal(JniFieldSignatureWithEnums(.Struct("KtPoint"), pkgSlash, model.structs, model.enums), "Lcom/acme/override/KtPoint;")
 
 	let c = bundle.jniC
 	let kt = bundle.kotlin
@@ -1543,7 +1552,9 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	t.Assert(c.Contains("    KtStatus status;"))
 	t.Assert(c.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
 	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
-	t.Assert(c.Contains("\"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\""))
+	t.Assert(c.Contains("GetMethodID(env, cls, \"<init>\", \"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\")"))
+	t.Assert(c.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
+	t.Assert(c.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
 	t.Assert(c.Contains("extern KtHolder lin_echo_holder(const KtHolder* holder, const KtPoint* point, KtStatus status);"))
 	t.Assert(c.Contains("KtHolder c_holder;"))
 	t.Assert(c.Contains("KtPoint c_point;"))
@@ -1594,6 +1605,9 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	t.Assert(srcBundle.kotlin.Contains("    var status: KtStatus\n"))
 	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
 	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
+	t.Assert(srcBundle.jniC.Contains("GetMethodID(env, cls, \"<init>\", \"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\")"))
+	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
+	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
 }
 
 @Bench
