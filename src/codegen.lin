@@ -198,6 +198,31 @@ fun IsReprCStructName(structs: List[BridgeStruct], name: String) -> Bool {
 	}
 }
 
+/// Resolves a struct reference to the exact C/Kotlin type name emitted for it.
+fun StructTypeName(structs: List[BridgeStruct], name: String) -> String {
+	match LookupStruct(structs, name) {
+		.Some(st) => st.kotlinName
+		.None => name
+	}
+}
+
+/// Resolves an enum reference to the exact C/Kotlin type name emitted for it.
+fun EnumTypeName(enums: List[BridgeEnum], name: String) -> String {
+	for en in enums {
+		if en.kotlinName == name || en.name == name { return en.kotlinName }
+	}
+	name
+}
+
+/// Returns the C field storage type for a struct field, resolving nested struct/enum names.
+fun CTypeForField(bt: BridgeType, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	match bt {
+		.Struct(name) => StructTypeName(structs, name)
+		.Enum(name) => EnumTypeName(enums, name)
+		_ => CTypeForScalar(bt)
+	}
+}
+
 fun CBaseTypeForEnum(baseType: String) -> String {
 	match baseType.Trim() {
 		"I8" => "int8_t"
@@ -370,7 +395,7 @@ fun LookupAndroidTypeSpec(bt: BridgeType, structs: List[BridgeStruct]) -> Androi
 		.Enum(name) => AndroidTypeSpec{
 			cScalar: name
 			jniType: "jint"
-			jniGetField: "GetIntField"
+			jniGetField: "GetObjectField"
 			kotlinType: name
 			kotlinExternal: "Int"
 			jniDefaultRet: "0"
@@ -633,7 +658,32 @@ fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct]) -> Str
 	sb.Build()
 }
 
-fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+fun RenderJniEnumHelpers(en: BridgeEnum, pkgSlash: String) -> String {
+	let clsDesc = JniClassDescriptor(pkgSlash, en.kotlinName)
+	let sb = StringBuilder.New()
+	sb.Append("static jint lin_jni_enum_get_raw_" + en.kotlinName + "(JNIEnv* env, jobject obj) {\n")
+	sb.Append("    if (obj == NULL) { return 0; }\n")
+	sb.Append("    jclass cls = (*env)->GetObjectClass(env, obj);\n")
+	sb.Append("    if (cls == NULL) { return 0; }\n")
+	sb.Append("    jmethodID mid = (*env)->GetMethodID(env, cls, \"getRawValue\", \"()I\");\n")
+	sb.Append("    if (mid == NULL) { (*env)->DeleteLocalRef(env, cls); return 0; }\n")
+	sb.Append("    jint raw = (*env)->CallIntMethod(env, obj, mid);\n")
+	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
+	sb.Append("    return raw;\n")
+	sb.Append("}\n\n")
+	sb.Append("static jobject lin_jni_enum_to_obj_" + en.kotlinName + "(JNIEnv* env, " + en.kotlinName + " val) {\n")
+	sb.Append("    jclass cls = (*env)->FindClass(env, \"" + EscapeCString(clsDesc) + "\");\n")
+	sb.Append("    if (cls == NULL) { return NULL; }\n")
+	sb.Append("    jmethodID mid = (*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)" + EscapeCString(clsDesc) + "\");\n")
+	sb.Append("    if (mid == NULL) { (*env)->DeleteLocalRef(env, cls); return NULL; }\n")
+	sb.Append("    jobject obj = (*env)->CallStaticObjectMethod(env, cls, mid, (jint)val);\n")
+	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
+	sb.Append("    return obj;\n")
+	sb.Append("}\n")
+	sb.Build()
+}
+
+fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
 	let sb = StringBuilder.New()
 	let jniClassPath = if pkgSlash.Len() > 0 { pkgSlash + "/" + st.kotlinName } else { st.kotlinName }
 
@@ -647,13 +697,36 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 	sb.Append("    if (cls == NULL) { return false; }\n")
 	for fld in st.fields {
 		let sig = JniFieldSignature(fld.typ, pkgSlash, structs)
-		let getFn = JniGetFieldFn(fld.typ)
 		sb.Append("    jfieldID fid_" + fld.name + " = (*env)->GetFieldID(env, cls, \"" + EscapeCString(fld.kotlinName) + "\", \"" + sig + "\");\n")
 		sb.Append("    if (fid_" + fld.name + " == NULL) { (*env)->DeleteLocalRef(env, cls); return false; }\n")
+		let cType = CTypeForField(fld.typ, structs, enums)
 		match fld.typ {
 			.Bool => sb.Append("    out->" + fld.name + " = ((*env)->GetBooleanField(env, obj, fid_" + fld.name + ") == JNI_TRUE);\n")
-			.RawPtr(_) => sb.Append("    out->" + fld.name + " = (" + CTypeForScalar(fld.typ) + ")(uintptr_t)(*env)->GetLongField(env, obj, fid_" + fld.name + ");\n")
-			_ => sb.Append("    out->" + fld.name + " = (" + CTypeForScalar(fld.typ) + ")(*env)->" + getFn + "(env, obj, fid_" + fld.name + ");\n")
+			.RawPtr(_) => sb.Append("    out->" + fld.name + " = (" + cType + ")(uintptr_t)(*env)->GetLongField(env, obj, fid_" + fld.name + ");\n")
+			.Enum(enRaw) => {
+				let enName = EnumTypeName(enums, enRaw)
+				sb.Append("    {\n")
+				sb.Append("        jobject jv = (*env)->GetObjectField(env, obj, fid_" + fld.name + ");\n")
+				sb.Append("        out->" + fld.name + " = (" + enName + ")lin_jni_enum_get_raw_" + enName + "(env, jv);\n")
+				sb.Append("        if (jv != NULL) { (*env)->DeleteLocalRef(env, jv); }\n")
+				sb.Append("    }\n")
+			}
+			.Struct(stRaw) => {
+				let stName = StructTypeName(structs, stRaw)
+				sb.Append("    {\n")
+				sb.Append("        jobject jv = (*env)->GetObjectField(env, obj, fid_" + fld.name + ");\n")
+				sb.Append("        if (jv != NULL) {\n")
+				sb.Append("            if (!lin_jni_unmarshal_" + stName + "(env, jv, &out->" + fld.name + ")) { (*env)->DeleteLocalRef(env, jv); (*env)->DeleteLocalRef(env, cls); return false; }\n")
+				sb.Append("            (*env)->DeleteLocalRef(env, jv);\n")
+				sb.Append("        } else {\n")
+				sb.Append("            memset(&out->" + fld.name + ", 0, sizeof(out->" + fld.name + "));\n")
+				sb.Append("        }\n")
+				sb.Append("    }\n")
+			}
+			_ => {
+				let getFn = JniGetFieldFn(fld.typ)
+				sb.Append("    out->" + fld.name + " = (" + cType + ")(*env)->" + getFn + "(env, obj, fid_" + fld.name + ");\n")
+			}
 		}
 	}
 	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
@@ -680,6 +753,14 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 		match fld.typ {
 			.Bool => sb.Append("(jboolean)(val->" + fld.name + " ? JNI_TRUE : JNI_FALSE)")
 			.RawPtr(_) => sb.Append("(jlong)(uintptr_t)(val->" + fld.name + ")")
+			.Enum(enRaw) => {
+				let enName = EnumTypeName(enums, enRaw)
+				sb.Append("lin_jni_enum_to_obj_" + enName + "(env, val->" + fld.name + ")")
+			}
+			.Struct(stRaw) => {
+				let stName = StructTypeName(structs, stRaw)
+				sb.Append("lin_jni_marshal_" + stName + "(env, &val->" + fld.name + ")")
+			}
 			_ => sb.Append("(" + JniTypeForBridgeType(fld.typ, structs) + ")(val->" + fld.name + ")")
 		}
 	}
@@ -799,7 +880,6 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 	}
 
 	let retNeedsOutLen = match fn.retType {
-
 		.Bytes => true
 		.Struct(name) => !IsReprCStructName(structs, name)
 		_ => false
@@ -962,14 +1042,53 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 		sb.Append("\n")
 	}
 
-	// C @ReprC struct typedefs
+	// C struct typedefs (forward-declared, then defined with nested struct dependencies first)
 	for st in structs {
-		if !st.isReprC { continue }
-		sb.Append("typedef struct {\n")
-		for fld in st.fields {
-			sb.Append("    " + CTypeForScalar(fld.typ) + " " + fld.name + ";\n")
+		sb.Append("typedef struct " + st.kotlinName + " " + st.kotlinName + ";\n")
+	}
+	if structs.Len() > 0 {
+		sb.Append("\n")
+	}
+	let emittedStructs: Set[String] = []
+	var orderedStructs: List[BridgeStruct] = []
+	var structPass = 0
+	for structPass < structs.Len() + 1 {
+		for st in structs {
+			if emittedStructs.Has(st.kotlinName) { continue }
+			var ready = true
+			for fld in st.fields {
+				match fld.typ {
+					.Struct(depRaw) => {
+						let depName = StructTypeName(structs, depRaw)
+						if depName != st.kotlinName && !emittedStructs.Has(depName) {
+							ready = false
+						}
+					}
+					_ => {}
+				}
+			}
+			if ready {
+				emittedStructs.Add(st.kotlinName)
+				orderedStructs.Push(st)
+			}
 		}
-		sb.Append("} " + st.kotlinName + ";\n\n")
+		structPass += 1
+	}
+	for st in structs {
+		if !emittedStructs.Has(st.kotlinName) {
+			emittedStructs.Add(st.kotlinName)
+			orderedStructs.Push(st)
+		}
+	}
+	for st in orderedStructs {
+		sb.Append("struct " + st.kotlinName + " {\n")
+		for fld in st.fields {
+			sb.Append("    " + CTypeForField(fld.typ, structs, enums) + " " + fld.name + ";\n")
+		}
+		if st.fields.Len() == 0 {
+			sb.Append("    uint8_t _lin_unused;\n")
+		}
+		sb.Append("};\n\n")
 	}
 
 	// Lin @Export extern prototypes
@@ -981,23 +1100,74 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 		sb.Append("\n")
 	}
 
-	// Struct marshaling helpers for @ReprC structs used in function signatures
-	let usedReprCStructs: Set[String] = []
+	// Struct marshaling helpers for exported @ReprC structs and all nested struct/enum fields.
+	let neededStructs: Set[String] = []
+	let neededEnums: Set[String] = []
+	let workStructs: List[String] = []
 	for fn in funcs {
 		match fn.retType {
-			.Struct(name) => if IsReprCStructName(structs, name) { usedReprCStructs.Add(name) }
+			.Struct(name) => if IsReprCStructName(structs, name) {
+				let cname = StructTypeName(structs, name)
+				if !neededStructs.Has(cname) {
+					neededStructs.Add(cname)
+					workStructs.Push(cname)
+				}
+			}
 			_ => {}
 		}
 		for p in fn.params {
 			match p.typ {
-				.Struct(name) => if IsReprCStructName(structs, name) { usedReprCStructs.Add(name) }
+				.Struct(name) => if IsReprCStructName(structs, name) {
+					let cname = StructTypeName(structs, name)
+					if !neededStructs.Has(cname) {
+						neededStructs.Add(cname)
+						workStructs.Push(cname)
+					}
+				}
 				_ => {}
 			}
 		}
 	}
+	var wi = 0
+	for wi < workStructs.Len() {
+		let curName = workStructs[wi]
+		match LookupStruct(structs, curName) {
+			.Some(curSt) => {
+				for fld in curSt.fields {
+					match fld.typ {
+						.Struct(childRaw) => {
+							let childName = StructTypeName(structs, childRaw)
+							if !neededStructs.Has(childName) {
+								neededStructs.Add(childName)
+								workStructs.Push(childName)
+							}
+						}
+						.Enum(enRaw) => neededEnums.Add(EnumTypeName(enums, enRaw))
+						_ => {}
+					}
+				}
+			}
+			.None => {}
+		}
+		wi += 1
+	}
+	if neededStructs.Len() > 0 {
+		for st in structs {
+			if neededStructs.Has(st.kotlinName) {
+				sb.Append("static bool lin_jni_unmarshal_" + st.kotlinName + "(JNIEnv* env, jobject obj, " + st.kotlinName + "* out);\n")
+				sb.Append("static jobject lin_jni_marshal_" + st.kotlinName + "(JNIEnv* env, const " + st.kotlinName + "* val);\n")
+			}
+		}
+		sb.Append("\n")
+	}
+	for en in enums {
+		if neededEnums.Has(en.kotlinName) {
+			sb.Append(RenderJniEnumHelpers(en, pkgSlash) + "\n")
+		}
+	}
 	for st in structs {
-		if st.isReprC && usedReprCStructs.Has(st.kotlinName) {
-			sb.Append(RenderJniStructHelpers(st, pkgSlash, structs) + "\n")
+		if neededStructs.Has(st.kotlinName) {
+			sb.Append(RenderJniStructHelpers(st, pkgSlash, structs, enums) + "\n")
 		}
 	}
 
@@ -1048,6 +1218,7 @@ fun RenderKotlinEnum(en: BridgeEnum) -> String {
 		}
 	}
 	sb.Append("\n    companion object {\n")
+	sb.Append("        @JvmStatic\n")
 	sb.Append("        fun fromRaw(value: Int): " + en.kotlinName + " =\n")
 	sb.Append("            entries.firstOrNull { it.rawValue == value }\n")
 	sb.Append("                ?: throw IllegalArgumentException(\"Unknown " + en.kotlinName + " rawValue: $value\")\n")
