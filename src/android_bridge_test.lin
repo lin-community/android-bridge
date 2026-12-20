@@ -1225,13 +1225,14 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 	t.Assert(fs.WriteText(jniPath, jniStub).Ok() != .None)
 	t.Assert(fs.WriteText(cPath, c).Ok() != .None)
 	let cc = FindCCompiler()
-	// Every desktop/CI toolchain we gate on has cc/clang/gcc; skip only if none is installed.
-	if cc.Len() > 0 {
-		let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
-		let rc = os.RunCmd(cmd)
-		let errText = fs.ReadText(errPath).Ok() ?? ""
-		t.Assert(rc == 0, "generated JNI C must compile cleanly: " + errText)
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
 	}
+	let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
+	let rc = os.RunCmd(cmd)
+	let errText = fs.ReadText(errPath).Ok() ?? ""
+	t.Assert(rc == 0, "generated JNI C must compile cleanly: " + errText)
 }
 
 @Test
