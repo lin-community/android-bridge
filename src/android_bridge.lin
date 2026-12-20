@@ -45,6 +45,7 @@ pub fun GenerateFromSource(fileName: String, src: String, opts: Options) -> Gene
 }
 
 /// Packages generated C JNI glue, Kotlin wrapper, and source-mapped diagnostics into a `std.gen.GenOutput`.
+/// When `bundle.model.HasErrors()` is true, diagnostics are emitted and no output files are registered.
 pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.GenOutput {
 	let bundle = Generate(snap, opts)
 	var out = gen.GenOutput.New()
@@ -55,9 +56,76 @@ pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.GenOutput {
 			out.Warning(d.file, d.line, d.message)
 		}
 	}
+	if bundle.model.HasErrors() { return out }
 	out.AddFile(bundle.cFileName, bundle.jniC)
 	out.AddFile(bundle.kotlinFileName, bundle.kotlin)
 	out
+}
+
+fun ParentDirOf(path: String) -> String {
+	var slash = -1
+	var i = 0
+	for i < path.Len() {
+		let b = path.ByteAt(i)
+		if b == b'/' || b == b'\\' {
+			slash = i
+		}
+		i += 1
+	}
+	if slash > 0 { return path.Slice(0, slash) }
+	""
+}
+
+fun EmitDiagOnly(out: gen.GenOutput, diagOutPath: String) -> I64 {
+	out.EmitTo("", diagOutPath)
+}
+
+fun EmitOutputChecked(var out: gen.GenOutput, outputDir: String, diagOutPath: String) -> I64 {
+	for d in out.diagnostics {
+		if d.severity == "error" { return EmitDiagOnly(out, diagOutPath) }
+	}
+	if outputDir != "" && out.files.Len() > 0 {
+		if fs.Exists(outputDir) && !fs.IsDirectory(outputDir) {
+			out.Error(outputDir, 1, "failed to write Android bridge output: \"" + outputDir + "\" is an existing file, not a directory")
+			return EmitDiagOnly(out, diagOutPath)
+		}
+		match fs.EnsureDir(outputDir) {
+			.Ok(_) => {}
+			.Err(e) => {
+				out.Error(outputDir, 1, "failed to create Android bridge output directory \"" + outputDir + "\": " + e.ToString())
+				return EmitDiagOnly(out, diagOutPath)
+			}
+		}
+		for relPath, _ in out.files {
+			let fullPath = outputDir + "/" + relPath
+			let parent = ParentDirOf(fullPath)
+			if parent != "" {
+				if fs.Exists(parent) && !fs.IsDirectory(parent) {
+					out.Error(parent, 1, "failed to write Android bridge file \"" + fullPath + "\": parent path \"" + parent + "\" is a file")
+					return EmitDiagOnly(out, diagOutPath)
+				}
+				match fs.EnsureDir(parent) {
+					.Ok(_) => {}
+					.Err(e) => {
+						out.Error(parent, 1, "failed to create directory \"" + parent + "\" for \"" + relPath + "\": " + e.ToString())
+						return EmitDiagOnly(out, diagOutPath)
+					}
+				}
+			}
+		}
+	}
+	let rc = out.EmitTo(outputDir, diagOutPath)
+	if rc != 0 { return rc }
+	if outputDir != "" && out.files.Len() > 0 {
+		for relPath, _ in out.files {
+			let fullPath = outputDir + "/" + relPath
+			if !fs.Exists(fullPath) {
+				out.Error(fullPath, 1, "failed to write generated Android bridge file \"" + fullPath + "\"")
+				return EmitDiagOnly(out, diagOutPath)
+			}
+		}
+	}
+	0
 }
 
 /// Executes the Android bridge generator against an explicit `std.gen.GenInput` context,
@@ -71,8 +139,8 @@ pub fun RunInput(inp: gen.GenInput, opts: Options) -> I64 {
 			return errOut.EmitTo(inp.outputDir, inp.diagOutPath)
 		}
 	}
-	let out = BuildGenOutput(snap, opts)
-	out.EmitTo(inp.outputDir, inp.diagOutPath)
+	var out = BuildGenOutput(snap, opts)
+	EmitOutputChecked(var out, inp.outputDir, inp.diagOutPath)
 }
 
 fun ParseBoolFlag(raw: String, fallback: Bool) -> Bool {

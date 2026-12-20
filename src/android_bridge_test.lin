@@ -421,14 +421,14 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 	t.Assert(kt.Contains("fun fromRaw(value: Int): StatusCode"))
 	t.Assert(kt.Contains("""
 		data class Vec2(
-		    val x: Double,
-		    val y: Double
+		    var x: Double,
+		    var y: Double
 		)
 		"""))
 	t.Assert(kt.Contains("""
 		data class Packet(
 		    val id: Long,
-		    val body: ByteArray
+		    var body: ByteArray
 		) {
 		"""))
 	t.Assert(kt.Contains("body.contentEquals(other.body)"))
@@ -597,6 +597,11 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 	t.Assert(sawGeneric, "expected generic function diagnostic")
 	t.Assert(sawDupSym, "expected duplicate C symbol diagnostic")
 	t.Assert(sawAlgEnum, "expected algebraic enum diagnostic")
+
+	// IB-1 regression: BuildGenOutput must NOT register files when model has errors
+	let errOut = BuildGenOutput(snap, Options.Default())
+	t.Equal(errOut.files.Len(), 0, "BuildGenOutput must not emit files on error")
+	t.Assert(errOut.diagnostics.Len() >= 4)
 }
 
 @Test
@@ -650,6 +655,23 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	t.Equal(RunInput(badInp, opts2), 1)
 	t.Assert((fs.ReadText(diagPath).Ok() ?? "").Contains("error|lin.toml|1|"))
 
+	// IB-1 regression: RunInput with model validation errors must not write files
+	let errOutDir = tmp + "/android_err_out"
+	let errDiagPath = tmp + "/android_err_diag.txt"
+	let errModelInp = gen.GenInput{
+		phase: "sem"
+		projectDir: "."
+		outputDir: errOutDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: sampleJson
+		diagOutPath: errDiagPath
+	}
+	t.Equal(RunInput(errModelInp, Options{ packageName: "bad..pkg"; className: "Bridge"; libName: "lib" }), 1)
+	t.Assert(!fs.Exists(errOutDir + "/lib_jni.c"))
+	t.Assert(!fs.Exists(errOutDir + "/Bridge.kt"))
+	t.Assert((fs.ReadText(errDiagPath).Ok() ?? "").Contains("invalid Android packageName"))
+
 	// CLI flag overrides
 	let cfg = ApplyEnvAndArgsOverrides(Options.Default(), ["gen", "--package", "org.lin.sdk", "--class", "SdkBridge", "--lib", "lin_sdk", "--c-out", "jni/sdk.c", "--kt-out", "kt/Sdk.kt", "--class-wrapper", "--no-banner", "--snapshot", "snap.json", "--out-dir", "out"])
 	t.Equal(cfg.opts.packageName, "org.lin.sdk")
@@ -667,7 +689,10 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 	let linBin = FindLocalLinBinary()
 	let pkgDir = FindLocalPkgDir()
-	if linBin == "" || pkgDir == "" { return }
+	if linBin == "" || pkgDir == "" {
+		t.Skip("local lin compiler or android-bridge package directory not found")
+		return
+	}
 
 	let tmp = t.TempDir().Replace("\\", "/")
 	let appDir = tmp + "/android_e2e_app"
@@ -756,4 +781,117 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 	t.Equal(ReadU16LE(xb, 18), 62) // EM_X86_64
 	t.Assert(xb.Contains("libc.so"), "android x86_64 .so must link Bionic libc.so")
 	t.Assert(xb.Contains("lin_demo_add"), "android x86_64 .so must export lin_demo_add")
+}
+
+@Test
+fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
+	// AB-1a: isLet=true emits `val`, isLet=false emits `var`
+	// AB-1b: Empty enum class emits `;` before `companion object`
+	// AB-1c: Non-@ReprC struct field JNI signature matches Kotlin class descriptor `Lpkg/Name;`, not `[B`
+	let emptyEnum = gen.EnumInfo{
+		name: "EmptyFlag"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 1
+		vis: "pub"
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		baseType: "I32"
+		variants: []
+	}
+	let innerSer = gen.StructInfo{
+		name: "Payload"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 5
+		vis: "pub"
+		attrs: [MakeAttr("Serialize", [])]
+		typeParams: []
+		fields: [gen.FieldInfo{
+		name: "immutableId"
+		line: 6
+		typ: "I64"
+		resolvedType: "I64"
+		vis: "pub"
+		isLet: true
+		attrs: []
+	}, gen.FieldInfo{
+		name: "mutableCount"
+		line: 7
+		typ: "I32"
+		resolvedType: "I32"
+		vis: "pub"
+		isLet: false
+		attrs: []
+	}]
+	}
+	let outerReprC = gen.StructInfo{
+		name: "Envelope"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 12
+		vis: "pub"
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [gen.FieldInfo{
+		name: "payload"
+		line: 13
+		typ: "Payload"
+		resolvedType: "Payload"
+		vis: "pub"
+		isLet: true
+		attrs: []
+	}]
+	}
+	let fnSend = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SendEnvelope"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 20
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_send_env")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "env"
+		typ: "Envelope"
+		resolvedType: "Envelope"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "p0_test"
+		modules: []
+		structs: [innerSer, outerReprC]
+		enums: [emptyEnum]
+		functions: [fnSend]
+	}
+	let opts = Options{
+		packageName: "com.acme.net"
+		className: "NetBridge"
+		libName: "net_core"
+	}
+	let bundle = Generate(snap, opts)
+	t.Assert(!bundle.model.HasErrors())
+
+	// AB-1a
+	t.Assert(bundle.kotlin.Contains("    val immutableId: Long,\n"))
+	t.Assert(bundle.kotlin.Contains("    var mutableCount: Int\n"))
+	// AB-1b
+	t.Assert(bundle.kotlin.Contains("""
+		enum class EmptyFlag(val rawValue: Int) {
+		    ;
+
+		    companion object {
+		"""))
+	// AB-1c: Kotlin field is `val payload: Payload` and JNI GetFieldID uses `Lcom/acme/net/Payload;` (not `[B`)
+	t.Assert(bundle.kotlin.Contains("    val payload: Payload\n"))
+	t.Assert(bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"Lcom/acme/net/Payload;\")"))
+	t.Assert(!bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"[B\")"))
 }

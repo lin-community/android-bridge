@@ -256,25 +256,27 @@ fun JniTypeForBridgeType(bt: BridgeType, structs: List[BridgeStruct]) -> String 
 	}
 }
 
+fun JniClassDescriptor(pkgSlash: String, className: String) -> String {
+	let nested = className.Trim().Replace(".", "$")
+	if pkgSlash.Len() > 0 { return "L" + pkgSlash + "/" + nested + ";" }
+	"L" + nested + ";"
+}
+
 fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	_ = structs
 	match bt {
 		.Unit => "V"
 		.Bool => "Z"
 		.I8 | .U8 => "B"
 		.I16 | .U16 => "S"
-		.I32 | .U32 | .Enum(_) => "I"
+		.I32 | .U32 => "I"
 		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "J"
 		.F32 => "F"
 		.F64 => "D"
 		.String => "Ljava/lang/String;"
 		.Bytes => "[B"
-		.Struct(name) => {
-			if IsReprCStructName(structs, name) {
-				if pkgSlash.Len() > 0 { return "L" + pkgSlash + "/" + name + ";" }
-				return "L" + name + ";"
-			}
-			"[B"
-		}
+		.Enum(name) => JniClassDescriptor(pkgSlash, name)
+		.Struct(name) => JniClassDescriptor(pkgSlash, name)
 		.Unsupported(_) => "V"
 	}
 }
@@ -824,11 +826,15 @@ fun RenderKotlinEnum(en: BridgeEnum) -> String {
 	let sb = StringBuilder.New()
 	AppendKDoc(sb, "", en.doc)
 	sb.Append("enum class " + en.kotlinName + "(val rawValue: Int) {\n")
-	var vi = 0
-	for vr in en.variants {
-		let term = if vi + 1 < en.variants.Len() { "," } else { ";" }
-		sb.Append("    " + EscapeKotlinIdent(vr.name) + "(" + I64ToString(vr.rawValue) + ")" + term + "\n")
-		vi += 1
+	if en.variants.Len() == 0 {
+		sb.Append("    ;\n")
+	} else {
+		var vi = 0
+		for vr in en.variants {
+			let term = if vi + 1 < en.variants.Len() { "," } else { ";" }
+			sb.Append("    " + EscapeKotlinIdent(vr.name) + "(" + I64ToString(vr.rawValue) + ")" + term + "\n")
+			vi += 1
+		}
 	}
 	sb.Append("\n    companion object {\n")
 	sb.Append("        fun fromRaw(value: Int): " + en.kotlinName + " =\n")
@@ -851,7 +857,7 @@ fun RenderKotlinDataClass(st: BridgeStruct) -> String {
 	for fld in st.fields {
 		let comma = if fi + 1 < st.fields.Len() { "," } else { "" }
 		let ktType = KotlinTypeForBridgeType(fld.typ)
-		let mutKw = if fld.isLet { "val" } else { "val" }
+		let mutKw = if fld.isLet { "val" } else { "var" }
 		sb.Append("    " + mutKw + " " + EscapeKotlinIdent(fld.kotlinName) + ": " + ktType + comma + "\n")
 		fi += 1
 	}
