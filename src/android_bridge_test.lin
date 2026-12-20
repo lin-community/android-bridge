@@ -1116,6 +1116,16 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 	t.Assert(c.Contains("    Status status;"))
 	t.Assert(c.Contains("    Vec2 inner;"))
 
+	// String/Bytes fields must not leak local refs: they own a JNI global ref released after the call.
+	t.Assert(c.Contains("out->label = (void*)(*env)->NewGlobalRef(env, jv);"))
+	t.Assert(c.Contains("out->data = (void*)(*env)->NewGlobalRef(env, jv);"))
+	t.Assert(!c.Contains("(void*)(*env)->GetObjectField"))
+	t.Assert(c.Contains("static void lin_jni_release_Envelope("))
+	t.Assert(c.Contains("lin_jni_release_Payload(env, &val->payload);"))
+	t.Assert(c.Contains("lin_jni_release_Envelope(env, &c_envelope);"))
+	t.Assert(c.Contains("(*env)->DeleteGlobalRef(env, (jobject)val->label)"))
+	t.Assert(c.Contains("(*env)->DeleteGlobalRef(env, (jobject)val->data)"))
+
 	// Enum fields use object signatures with rawValue conversion (not GetIntField on an object field).
 	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/nested/Status;\")"))
 	t.Assert(c.Contains("GetObjectField(env, obj, fid_status)"))
@@ -1177,6 +1187,8 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			jint (*ThrowNew)(JNIEnv*, jclass, const char*);
 			jclass (*FindClass)(JNIEnv*, const char*);
 			void (*DeleteLocalRef)(JNIEnv*, jobject);
+			jobject (*NewGlobalRef)(JNIEnv*, jobject);
+			void (*DeleteGlobalRef)(JNIEnv*, jobject);
 			jstring (*NewStringUTF)(JNIEnv*, const char*);
 			const char* (*GetStringUTFChars)(JNIEnv*, jstring, jboolean*);
 			jsize (*GetStringUTFLength)(JNIEnv*, jstring);
@@ -1424,6 +1436,163 @@ fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.
 	let r2 = GenerateFromSource("src/r2.lin", src2, Options.Default())
 	t.Equal(r1.jniC, r2.jniC)
 	t.Equal(r1.kotlin, r2.kotlin)
+}
+
+@Test
+fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
+	// Regression: renamed types (`@AndroidExport(name: ...)`) must resolve consistently everywhere:
+	// JNI field signatures, getters/ctor signatures, C extern prototypes, JNI locals, Kotlin classes and wrappers.
+	let rawPoint = BridgeStruct{
+		name: "RawPoint"
+		kotlinName: "KtPoint"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/override.lin"
+		line: 1
+		fields: [BridgeField{
+		name: "x"
+		kotlinName: "x"
+		typ: .I32
+		rawType: "I32"
+		isLet: true
+		line: 2
+	}]
+	}
+	let rawStatus = BridgeEnum{
+		name: "RawStatus"
+		kotlinName: "KtStatus"
+		baseType: "I32"
+		isReprC: true
+		doc: ""
+		file: "src/override.lin"
+		line: 10
+		variants: [BridgeEnumVariant{ name: "Ok"; rawValue: 0 }]
+	}
+	let holder = BridgeStruct{
+		name: "RawHolder"
+		kotlinName: "KtHolder"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/override.lin"
+		line: 20
+		fields: [BridgeField{
+		name: "point"
+		kotlinName: "point"
+		typ: .Struct("RawPoint")
+		rawType: "RawPoint"
+		isLet: true
+		line: 21
+	}, BridgeField{
+		name: "status"
+		kotlinName: "status"
+		typ: .Enum("RawStatus")
+		rawType: "RawStatus"
+		isLet: false
+		line: 22
+	}]
+	}
+	let fnEcho = BridgeFunc{
+		linName: "EchoHolder"
+		cSymbol: "lin_echo_holder"
+		kotlinName: "echoHolder"
+		doc: ""
+		file: "src/override.lin"
+		line: 30
+		params: [BridgeParam{
+		name: "holder"
+		kotlinName: "holder"
+		typ: .Struct("RawHolder")
+		rawType: "RawHolder"
+	}, BridgeParam{
+		name: "point"
+		kotlinName: "point"
+		typ: .Struct("RawPoint")
+		rawType: "RawPoint"
+	}, BridgeParam{
+		name: "status"
+		kotlinName: "status"
+		typ: .Enum("RawStatus")
+		rawType: "RawStatus"
+	}]
+		retType: .Struct("RawHolder")
+		rawRetType: "RawHolder"
+	}
+	var model = BridgeModel.New()
+	model.AddStruct(rawPoint)
+	model.AddStruct(holder)
+	model.AddEnum(rawStatus)
+	model.AddFunc(fnEcho)
+	let opts = Options{
+		packageName: "com.acme.override"
+		className: "OverrideBridge"
+		libName: "override_core"
+	}
+	let bundle = GenerateFromModel(model, opts)
+	t.Assert(!bundle.model.HasErrors())
+	let pkgSlash = "com/acme/override"
+	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), "Lcom/acme/override/KtPoint;")
+	t.Equal(JniFieldSignatureWithEnums(.Enum("RawStatus"), pkgSlash, model.structs, model.enums), "Lcom/acme/override/KtStatus;")
+
+	let c = bundle.jniC
+	let kt = bundle.kotlin
+	t.Assert(c.Contains("struct KtHolder {"))
+	t.Assert(c.Contains("    KtPoint point;"))
+	t.Assert(c.Contains("    KtStatus status;"))
+	t.Assert(c.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
+	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
+	t.Assert(c.Contains("\"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\""))
+	t.Assert(c.Contains("extern KtHolder lin_echo_holder(const KtHolder* holder, const KtPoint* point, KtStatus status);"))
+	t.Assert(c.Contains("KtHolder c_holder;"))
+	t.Assert(c.Contains("KtPoint c_point;"))
+	t.Assert(c.Contains("lin_jni_unmarshal_KtHolder(env, holder, &c_holder)"))
+	t.Assert(c.Contains("lin_jni_unmarshal_KtPoint(env, point, &c_point)"))
+	t.Assert(c.Contains("KtHolder c_res = lin_echo_holder(&c_holder, &c_point, (KtStatus)status);"))
+	t.Assert(c.Contains("return lin_jni_marshal_KtHolder(env, &c_res);"))
+	t.Assert(!c.Contains("RawPoint"))
+	t.Assert(!c.Contains("RawStatus"))
+
+	t.Assert(kt.Contains("data class KtHolder("))
+	t.Assert(kt.Contains("    val point: KtPoint,"))
+	t.Assert(kt.Contains("    var status: KtStatus\n"))
+	t.Assert(kt.Contains("private external fun nativeEchoHolder(holder: KtHolder, point: KtPoint, status: Int): KtHolder"))
+	t.Assert(kt.Contains("fun echoHolder(holder: KtHolder, point: KtPoint, status: KtStatus): KtHolder"))
+	t.Assert(kt.Contains("return nativeEchoHolder(holder, point, status.rawValue)"))
+	t.Assert(!kt.Contains("RawPoint"))
+	t.Assert(!kt.Contains("RawStatus"))
+
+	// Source-level `@AndroidExport(name: ...)` overrides resolve the same way.
+	let src = """
+		@ReprC
+		@AndroidExport(name: "KtPoint")
+		pub struct Point {
+			pub x: I32
+		}
+
+		@ReprC
+		@AndroidExport(name: "KtStatus")
+		pub enum(I32) Status {
+			Ok = 0
+		}
+
+		@ReprC
+		@AndroidExport(name: "KtHolder")
+		pub struct Holder {
+			pub point: Point
+			pub status: Status
+		}
+
+		@Export("lin_hold")
+		pub fun Hold(h: Holder) -> Holder { h }
+		"""
+	let srcBundle = GenerateFromSource("src/override_src.lin", src, opts)
+	t.Assert(!srcBundle.model.HasErrors())
+	t.Assert(srcBundle.kotlin.Contains("data class KtHolder("))
+	t.Assert(srcBundle.kotlin.Contains("    var point: KtPoint,"))
+	t.Assert(srcBundle.kotlin.Contains("    var status: KtStatus\n"))
+	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
+	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
 }
 
 @Bench
