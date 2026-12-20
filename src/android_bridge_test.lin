@@ -1,0 +1,759 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.gen
+import std.os
+import std.strings
+import std.testing
+
+// Compile-time check that `@AndroidExport` and `@AndroidSkip` attach cleanly to Lin declarations.
+
+@AndroidExport(doc: "2D point shared over C ABI.")
+@ReprC
+struct SamplePoint {
+	pub x: F64
+	pub y: F64
+}
+
+@AndroidExport(doc: "Operation status code.")
+@ReprC
+enum(I32) SampleStatus {
+	Ok = 0
+	Failed = 1
+}
+
+@AndroidExport(name: "sampleAdd", doc: "Adds two 64-bit integers.")
+fun SampleAddFn(a: I64, b: I64) -> I64 {
+	a + b
+}
+
+@AndroidSkip
+fun SampleInternalHook() {
+}
+
+fun MakeAttr(name: String, args: List[gen.AttrArgInfo]) -> gen.AttrInfo {
+	gen.AttrInfo{
+		name: name
+		modAlias: ""
+		line: 1
+		args: args
+	}
+}
+
+fun MakePosArg(val: String) -> gen.AttrArgInfo {
+	gen.AttrArgInfo{ name: ""; value: val }
+}
+
+fun MakeNamedArg(name: String, val: String) -> gen.AttrArgInfo {
+	gen.AttrArgInfo{ name: name; value: val }
+}
+
+fun ReadU16LE(b: String, off: I64) -> I64 {
+	b.ByteAt(off) as I64 | b.ByteAt(off + 1) as I64 << 8
+}
+
+fun ReadU32LE(b: String, off: I64) -> I64 {
+	b.ByteAt(off) as I64 | b.ByteAt(off + 1) as I64 << 8 | b.ByteAt(off + 2) as I64 << 16 | b.ByteAt(off + 3) as I64 << 24
+}
+
+fun ReadU64LE(b: String, off: I64) -> I64 {
+	let lo = ReadU32LE(b, off)
+	let hi = ReadU32LE(b, off + 4)
+	lo | hi << 32
+}
+
+fun QuoteShellArg(s: String) -> String {
+	if os.HostOS() == "windows" { return "\"" + s + "\"" }
+	"'" + s + "'"
+}
+
+fun FindLocalLinBinary() -> String {
+	let isWin = os.HostOS() == "windows"
+	let binName = if isWin { "lin.exe" } else { "lin" }
+	let envBin = os.Env("LIN_BIN").Trim()
+	if envBin.Len() > 0 && fs.Exists(envBin) { return envBin }
+	let linHome = os.Env("LIN_HOME").Trim()
+	if linHome.Len() > 0 {
+		let p = linHome + "/.lin/bin/" + binName
+		if fs.Exists(p) { return p }
+	}
+	if fs.Exists("./lin/.lin/bin/" + binName) { return "./lin/.lin/bin/" + binName }
+	if fs.Exists("../lin/.lin/bin/" + binName) {
+		return "../lin/.lin/bin/" + binName
+	}
+	let home = if isWin { os.Env("USERPROFILE").Trim() } else { os.Env("HOME").Trim() }
+	if home.Len() > 0 {
+		let hp = home + "/.lin/bin/" + binName
+		if fs.Exists(hp) { return hp }
+	}
+	""
+}
+
+fun FindLocalPkgDir() -> String {
+	if fs.Exists("./lin.toml") && fs.Exists("./src/android_bridge.lin") {
+		return "."
+	}
+	if fs.Exists("./android-bridge/lin.toml") && fs.Exists("./android-bridge/src/android_bridge.lin") {
+		return "./android-bridge"
+	}
+	""
+}
+
+fun RelPathFromDir(fromDir: String, targetDir: String) -> String {
+	let sb = StringBuilder.New()
+	var segCount = 0
+	for seg in fromDir.Split("/") {
+		if seg != "" && seg != "." {
+			if segCount > 0 {
+				sb.Append("/")
+			}
+			sb.Append("..")
+			segCount += 1
+		}
+	}
+	let cleanTarget = if targetDir.StartsWith("./") { targetDir.Slice(2, targetDir.Len()) } else { targetDir }
+	if cleanTarget != "" && cleanTarget != "." {
+		if segCount > 0 {
+			sb.Append("/")
+		}
+		sb.Append(cleanTarget)
+	}
+	sb.Build()
+}
+
+@Test
+fun TestAttributeDeclarationsCompileAndRun(t: ^testing.Test) {
+	let pt = SamplePoint{ x: 3.0; y: 4.0 }
+	t.Assert(pt.x == 3.0 && pt.y == 4.0)
+	let st: SampleStatus = .Ok
+	t.Assert(st == .Ok)
+	t.Equal(SampleAddFn(10, 32), 42)
+	SampleInternalHook()
+}
+
+@Test
+fun TestJniNameManglingAndKotlinKeywordEscaping(t: ^testing.Test) {
+	// Standard package + class + method
+	t.Equal(JniFuncSymbol("com.example.lin", "LinBridge", "mobileAdd"), "Java_com_example_lin_LinBridge_mobileAdd")
+	// Underscore escaping: `_` -> `_1`, `.` -> `_`
+	t.Equal(JniFuncSymbol("com.my_org.lin_app", "Native_Bridge", "calc_sum"), "Java_com_my_1org_lin_1app_Native_1Bridge_calc_1sum")
+	// Special JNI characters `;` -> `_2`, `[` -> `_3`
+	t.Equal(JniMangleIdent("a_b;c[d"), "a_1b_2c_3d")
+	// Default (empty) package
+	t.Equal(JniFuncSymbol("", "LinBridge", "ping"), "Java_LinBridge_ping")
+
+	// Camel case conversion
+	t.Equal(ToCamelCase("MobileAdd"), "mobileAdd")
+	t.Equal(ToCamelCase("calc_sum_v2"), "calcSumV2")
+	t.Equal(ToCamelCase("HTTPGet"), "httpGet")
+
+	// Kotlin hard keyword escaping
+	t.Assert(IsKotlinKeyword("when"))
+	t.Assert(IsKotlinKeyword("fun"))
+	t.Assert(IsKotlinKeyword("in"))
+	t.Assert(IsKotlinKeyword("object"))
+	t.Assert(!IsKotlinKeyword("mobileAdd"))
+	t.Equal(EscapeKotlinIdent("when"), "`when`")
+	t.Equal(EscapeKotlinIdent("in"), "`in`")
+	t.Equal(EscapeKotlinIdent("class"), "`class`")
+	t.Equal(EscapeKotlinIdent("value"), "value")
+}
+
+@Test
+fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
+	let pointStruct = gen.StructInfo{
+		name: "Vec2"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 5
+		vis: "pub"
+		attrs: [MakeAttr("ReprC", []), MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")])]
+		typeParams: []
+		fields: [gen.FieldInfo{
+		name: "x"
+		line: 6
+		typ: "F64"
+		resolvedType: "F64"
+		vis: "pub"
+		isLet: false
+		attrs: []
+	}, gen.FieldInfo{
+		name: "y"
+		line: 7
+		typ: "F64"
+		resolvedType: "F64"
+		vis: "pub"
+		isLet: false
+		attrs: []
+	}]
+	}
+
+	let payloadStruct = gen.StructInfo{
+		name: "Packet"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 12
+		vis: "pub"
+		attrs: [MakeAttr("Serialize", [])]
+		typeParams: []
+		fields: [gen.FieldInfo{
+		name: "id"
+		line: 13
+		typ: "I64"
+		resolvedType: "I64"
+		vis: "pub"
+		isLet: true
+		attrs: []
+	}, gen.FieldInfo{
+		name: "body"
+		line: 14
+		typ: "List[U8]"
+		resolvedType: "List[U8]"
+		vis: "pub"
+		isLet: false
+		attrs: []
+	}]
+	}
+
+	let statusEnum = gen.EnumInfo{
+		name: "StatusCode"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 20
+		vis: "pub"
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		baseType: "I32"
+		variants: [gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] }, gen.EnumVariantInfo{ name: "Invalid"; payloadTypes: [] }]
+	}
+
+	let fnAdd = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "AddNumbers"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 30
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_add_numbers")]), MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "a"
+		typ: "I64"
+		resolvedType: "I64"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}, gen.ParamInfo{
+		name: "b"
+		typ: "I64"
+		resolvedType: "I64"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "I64"
+		resolvedRetType: "I64"
+	}
+
+	let fnGreet = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "GreetUser"
+		modAlias: ""
+		file: "src/text.lin"
+		line: 40
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_greet_user")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "name"
+		typ: "String"
+		resolvedType: "String"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "String"
+		resolvedRetType: "String"
+	}
+
+	let fnHash = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "HashBytes"
+		modAlias: ""
+		file: "src/crypto.lin"
+		line: 50
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_hash_bytes")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "data"
+		typ: "List[U8]"
+		resolvedType: "List[U8]"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "List[U8]"
+		resolvedRetType: "List[U8]"
+	}
+
+	let fnScale = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "ScaleVec"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 60
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_scale_vec")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "v"
+		typ: "Vec2"
+		resolvedType: "Vec2"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}, gen.ParamInfo{
+		name: "factor"
+		typ: "F32"
+		resolvedType: "F32"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "Vec2"
+		resolvedRetType: "Vec2"
+	}
+
+	let fnCheckStatus = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "CheckStatus"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 70
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_check_status")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "in"
+		typ: "StatusCode"
+		resolvedType: "StatusCode"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}, gen.ParamInfo{
+		name: "strict"
+		typ: "Bool"
+		resolvedType: "Bool"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "StatusCode"
+		resolvedRetType: "StatusCode"
+	}
+
+	let fnSkipped = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "HiddenFn"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 80
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_hidden")]), MakeAttr("AndroidSkip", [])]
+		typeParams: []
+		params: []
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "demo"
+		modules: []
+		structs: [payloadStruct, pointStruct]
+		enums: [statusEnum]
+		functions: [fnHash, fnAdd, fnScale, fnSkipped, fnGreet, fnCheckStatus]
+	}
+
+	let opts = Options{
+		packageName: "com.acme.my_app"
+		className: "CoreBridge"
+		libName: "acme_core"
+	}
+	let bundle = Generate(snap, opts)
+	t.Assert(!bundle.model.HasErrors(), "expected zero diagnostics")
+	t.Equal(bundle.cFileName, "acme_core_jni.c")
+	t.Equal(bundle.kotlinFileName, "CoreBridge.kt")
+
+	// Verify C JNI glue golden sections
+	let c = bundle.jniC
+	t.Assert(c.Contains("#include <jni.h>"))
+	t.Assert(c.Contains("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)"))
+	t.Assert(c.Contains("return JNI_VERSION_1_6;"))
+	t.Assert(c.Contains("lin_jni_throw_runtime_exception"))
+	t.Assert(c.Contains("extern int64_t lin_add_numbers(int64_t a, int64_t b);"))
+	t.Assert(c.Contains("extern const char* lin_greet_user(const char* name_ptr, int64_t name_len);"))
+	t.Assert(c.Contains("extern const uint8_t* lin_hash_bytes(const uint8_t* data_ptr, int64_t data_len, int64_t* out_len);"))
+	t.Assert(c.Contains("extern Vec2 lin_scale_vec(const Vec2* v, float factor);"))
+	t.Assert(c.Contains("JNIEXPORT jlong JNICALL Java_com_acme_my_1app_CoreBridge_addNumbers(JNIEnv* env, jclass clazz, jlong a, jlong b)"))
+	t.Assert(c.Contains("JNIEXPORT jstring JNICALL Java_com_acme_my_1app_CoreBridge_greetUser(JNIEnv* env, jclass clazz, jstring name)"))
+	t.Assert(c.Contains("(*env)->GetStringUTFChars(env, name, NULL)"))
+	t.Assert(c.Contains("(*env)->ReleaseStringUTFChars(env, name, c_name_ptr)"))
+	t.Assert(c.Contains("(*env)->GetByteArrayElements(env, data, NULL)"))
+	t.Assert(c.Contains("(*env)->ReleaseByteArrayElements(env, data, c_data_elems, JNI_ABORT)"))
+	t.Assert(c.Contains("(*env)->NewByteArray(env, (jsize)out_len)"))
+	t.Assert(c.Contains("lin_jni_unmarshal_Vec2"))
+	t.Assert(c.Contains("lin_jni_marshal_Vec2"))
+	t.Assert(c.Contains("JNIEXPORT jint JNICALL Java_com_acme_my_1app_CoreBridge_nativeCheckStatus("))
+	t.Assert(!c.Contains("lin_hidden"))
+
+	// Verify Kotlin wrapper golden sections
+	let kt = bundle.kotlin
+	t.Assert(kt.Contains("package com.acme.my_app"))
+	t.Assert(kt.Contains("enum class StatusCode(val rawValue: Int)"))
+	t.Assert(kt.Contains("fun fromRaw(value: Int): StatusCode"))
+	t.Assert(kt.Contains("""
+		data class Vec2(
+		    val x: Double,
+		    val y: Double
+		)
+		"""))
+	t.Assert(kt.Contains("""
+		data class Packet(
+		    val id: Long,
+		    val body: ByteArray
+		) {
+		"""))
+	t.Assert(kt.Contains("body.contentEquals(other.body)"))
+	t.Assert(kt.Contains("object CoreBridge {"))
+	t.Assert(kt.Contains("System.loadLibrary(\"acme_core\")"))
+	t.Assert(kt.Contains("external fun addNumbers(a: Long, b: Long): Long"))
+	t.Assert(kt.Contains("external fun greetUser(name: String): String"))
+	t.Assert(kt.Contains("external fun hashBytes(data: ByteArray): ByteArray"))
+	t.Assert(kt.Contains("external fun scaleVec(v: Vec2, factor: Float): Vec2"))
+	t.Assert(kt.Contains("private external fun nativeCheckStatus(`in`: Int, strict: Boolean): Int"))
+	t.Assert(kt.Contains("fun checkStatus(`in`: StatusCode, strict: Boolean): StatusCode"))
+	t.Assert(kt.Contains("return StatusCode.fromRaw(nativeCheckStatus(`in`.rawValue, strict))"))
+	t.Assert(!kt.Contains("hiddenFn"))
+
+	// Class wrapper mode (`useObject = false`)
+	let clsOpts = Options{
+		packageName: "com.acme.my_app"
+		className: "CoreBridge"
+		libName: "acme_core"
+		useObject: false
+	}
+	let clsBundle = Generate(snap, clsOpts)
+	t.Assert(clsBundle.kotlin.Contains("""
+		class CoreBridge {
+		    companion object {
+		        init {
+		            System.loadLibrary("acme_core")
+		"""))
+	t.Assert(clsBundle.jniC.Contains("(JNIEnv* env, jobject thiz, jlong a, jlong b)"))
+}
+
+@Test
+fun TestDirectSourceExtraction(t: ^testing.Test) {
+	let linSrc = """
+		@ReprC
+		pub struct Rect {
+			pub width: I32
+			pub height: I32
+		}
+
+		@Export("lin_rect_area")
+		pub fun RectArea(r: Rect) -> I64 {
+			(r.width as I64) * (r.height as I64)
+		}
+
+		@Export("lin_ping")
+		pub fun Ping() -> Unit {}
+		"""
+	let bundle = GenerateFromSource("src/geom.lin", linSrc, Options.Default())
+	t.Assert(!bundle.model.HasErrors())
+	t.Equal(bundle.model.structs.Len(), 1)
+	t.Equal(bundle.model.functions.Len(), 2)
+	t.Assert(bundle.jniC.Contains("extern int64_t lin_rect_area(const Rect* r);"))
+	t.Assert(bundle.jniC.Contains("extern void lin_ping(void);"))
+	t.Assert(bundle.kotlin.Contains("external fun rectArea(r: Rect): Long"))
+	t.Assert(bundle.kotlin.Contains("external fun ping()\n"))
+}
+
+@Test
+fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
+	let badParamFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "BadMap"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 10
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_bad_map")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+		name: "m"
+		typ: "Map[String, I32]"
+		resolvedType: "Map[String, I32]"
+		isVar: false
+		isSelf: false
+		isVariadic: false
+	}]
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let genericFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "GenId"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 20
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_gen_id")])]
+		typeParams: ["T"]
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let dup1 = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "FirstA"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 30
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
+		typeParams: []
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let dup2 = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SecondB"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 40
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
+		typeParams: []
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let badEnum = gen.EnumInfo{
+		name: "Shape"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 50
+		vis: "pub"
+		attrs: [MakeAttr("AndroidExport", [])]
+		typeParams: []
+		baseType: ""
+		variants: [gen.EnumVariantInfo{ name: "Circle"; payloadTypes: ["F64"] }]
+	}
+
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "bad"
+		modules: []
+		structs: []
+		enums: [badEnum]
+		functions: [badParamFn, genericFn, dup1, dup2]
+	}
+
+	let model = ExtractModel(snap, Options.Default())
+	t.Assert(model.HasErrors())
+	var sawUnsupported = false
+	var sawGeneric = false
+	var sawDupSym = false
+	var sawAlgEnum = false
+	for d in model.diagnostics {
+		if d.message.Contains("unsupported Android bridge parameter type") {
+			sawUnsupported = true
+		}
+		if d.message.Contains("generic function") {
+			sawGeneric = true
+		}
+		if d.message.Contains("duplicate exported C symbol") {
+			sawDupSym = true
+		}
+		if d.message.Contains("algebraic enum") {
+			sawAlgEnum = true
+		}
+	}
+	t.Assert(sawUnsupported, "expected unsupported parameter diagnostic")
+	t.Assert(sawGeneric, "expected generic function diagnostic")
+	t.Assert(sawDupSym, "expected duplicate C symbol diagnostic")
+	t.Assert(sawAlgEnum, "expected algebraic enum diagnostic")
+}
+
+@Test
+fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
+	let sampleJson = "{\"schemaVersion\":1,\"projectDir\":\"app\",\"modules\":[],\"structs\":[],\"enums\":[],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"MobileAdd\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":4,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Export\",\"modAlias\":\"\",\"line\":3,\"args\":[{\"name\":\"\",\"value\":\"lin_mobile_add\"}]}],\"typeParams\":[],\"params\":[{\"name\":\"a\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false},{\"name\":\"b\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false}],\"retType\":\"I64\",\"resolvedRetType\":\"I64\"}]}"
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let outDir = tmp + "/gen_out"
+	let diagPath = tmp + "/diag.txt"
+	let inp = gen.GenInput{
+		phase: "sem"
+		projectDir: "."
+		outputDir: outDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: sampleJson
+		diagOutPath: diagPath
+	}
+
+	let opts1 = Options{
+		packageName: "com.demo.v1"
+		className: "OldBridge"
+		libName: "old_lib"
+	}
+	t.Equal(RunInput(inp, opts1), 0)
+	t.Assert(fs.Exists(outDir + "/old_lib_jni.c"))
+	t.Assert(fs.Exists(outDir + "/OldBridge.kt"))
+
+	// Second run with new filenames must clean up stale files via `.lin_gen_manifest`.
+	let opts2 = Options{
+		packageName: "com.demo.v2"
+		className: "NewBridge"
+		libName: "new_lib"
+	}
+	t.Equal(RunInput(inp, opts2), 0)
+	t.Assert(fs.Exists(outDir + "/new_lib_jni.c"))
+	t.Assert(fs.Exists(outDir + "/NewBridge.kt"))
+	t.Assert(!fs.Exists(outDir + "/old_lib_jni.c"), "stale C glue should be removed")
+	t.Assert(!fs.Exists(outDir + "/OldBridge.kt"), "stale Kotlin file should be removed")
+
+	// Empty snapshot produces diagnostic and exit code 1.
+	let badInp = gen.GenInput{
+		phase: "sem"
+		projectDir: "."
+		outputDir: outDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: ""
+		diagOutPath: diagPath
+	}
+	t.Equal(RunInput(badInp, opts2), 1)
+	t.Assert((fs.ReadText(diagPath).Ok() ?? "").Contains("error|lin.toml|1|"))
+
+	// CLI flag overrides
+	let cfg = ApplyEnvAndArgsOverrides(Options.Default(), ["gen", "--package", "org.lin.sdk", "--class", "SdkBridge", "--lib", "lin_sdk", "--c-out", "jni/sdk.c", "--kt-out", "kt/Sdk.kt", "--class-wrapper", "--no-banner", "--snapshot", "snap.json", "--out-dir", "out"])
+	t.Equal(cfg.opts.packageName, "org.lin.sdk")
+	t.Equal(cfg.opts.className, "SdkBridge")
+	t.Equal(cfg.opts.libName, "lin_sdk")
+	t.Equal(cfg.opts.EffectiveCFileName(), "jni/sdk.c")
+	t.Equal(cfg.opts.EffectiveKotlinFileName(), "kt/Sdk.kt")
+	t.Assert(!cfg.opts.useObject)
+	t.Assert(!cfg.opts.emitBanner)
+	t.Equal(cfg.customSnapPath, "snap.json")
+	t.Equal(cfg.customOutDir, "out")
+}
+
+@Test
+fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
+	let linBin = FindLocalLinBinary()
+	let pkgDir = FindLocalPkgDir()
+	if linBin == "" || pkgDir == "" { return }
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let appDir = tmp + "/android_e2e_app"
+	t.Assert(fs.EnsureDir(appDir + "/src").Ok() != .None)
+
+	let relPkg = RelPathFromDir(appDir, pkgDir)
+	let tomlSrc = """
+		[package]
+		name = "android_e2e_app"
+		version = "0.1.0"
+		entry = "src"
+
+		[dependencies]
+		android_bridge = { path = "__PKG_DIR__" }
+
+		[[generators]]
+		name = "android_jni"
+		phase = "sem"
+		entry = "bridge_gen.lin"
+		output = "generated/android"
+		""".Replace("__PKG_DIR__", relPkg)
+
+	let genEntry = """
+		import android_bridge
+
+		pub fun Main() -> I64 {
+			let opts = android_bridge.Options{
+				packageName: "com.example.demo"
+				className: "DemoBridge"
+				libName: "demo_android"
+			}
+			android_bridge.RunCliWithOptions(opts)
+		}
+		"""
+
+	let libSrc = """
+		@Export("lin_demo_add")
+		@NoGC
+		pub fun DemoAdd(a: I64, b: I64) -> I64 {
+			a + b
+		}
+		"""
+
+	t.Assert(fs.WriteText(appDir + "/lin.toml", tomlSrc).Ok() != .None)
+	t.Assert(fs.WriteText(appDir + "/bridge_gen.lin", genEntry).Ok() != .None)
+	t.Assert(fs.WriteText(appDir + "/src/lib.lin", libSrc).Ok() != .None)
+
+	// 1. Run `lin check` to trigger `[[generators]]` (phase = "sem") via `std.gen`
+	let checkCmd = QuoteShellArg(linBin) + " check " + QuoteShellArg(appDir)
+	t.Equal(os.RunCmd(checkCmd), 0, "std.gen phase=sem android-bridge generator must pass lin check")
+
+	let genC = fs.ReadText(appDir + "/generated/android/demo_android_jni.c").Ok() ?? ""
+	let genKt = fs.ReadText(appDir + "/generated/android/DemoBridge.kt").Ok() ?? ""
+	t.Assert(genC.Contains("Java_com_example_demo_DemoBridge_demoAdd"), "generated JNI C must contain mangled symbol")
+	t.Assert(genC.Contains("extern int64_t lin_demo_add(int64_t a, int64_t b);"), "generated JNI C must declare extern lin_demo_add")
+	t.Assert(genKt.Contains("System.loadLibrary(\"demo_android\")"), "generated Kotlin must load demo_android")
+	t.Assert(genKt.Contains("external fun demoAdd(a: Long, b: Long): Long"), "generated Kotlin must declare demoAdd")
+
+	// 2. Cross-compile a real 16KB-aligned Android arm64-v8a `.so` via `lin build --target aarch64-android --shared`
+	let arm64So = tmp + "/libdemo_android_arm64.so"
+	let buildArmCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(appDir + "/src/lib.lin") + " --target aarch64-android --shared -o " + QuoteShellArg(arm64So)
+	t.Equal(os.RunCmd(buildArmCmd), 0, "lin build --target aarch64-android --shared must succeed")
+
+	let ab = fs.ReadText(arm64So).Ok() ?? ""
+	t.Assert(ab.Len() > 16384, "android arm64 .so should be non-empty")
+	t.Equal(ab.ByteAt(0) as I64, 0x7F)
+	t.Equal(ab.ByteAt(1) as I64, b'E' as I64)
+	t.Equal(ab.ByteAt(2) as I64, b'L' as I64)
+	t.Equal(ab.ByteAt(3) as I64, b'F' as I64)
+	t.Equal(ReadU16LE(ab, 16), 3) // ET_DYN
+	t.Equal(ReadU16LE(ab, 18), 183) // EM_AARCH64
+	// Verify first PT_LOAD segment has 16KB alignment (p_align == 0x4000)
+	let phdr1Off = 64 + 56
+	t.Equal(ReadU32LE(ab, phdr1Off), 1) // PT_LOAD
+	t.Equal(ReadU64LE(ab, phdr1Off + 48), 0x4000) // 16KB p_align
+	t.Assert(ab.Contains("libc.so"), "android .so must link Bionic libc.so")
+	t.Assert(!ab.Contains("libc.so.6"), "android .so must not link glibc libc.so.6")
+	t.Assert(ab.Contains("lin_demo_add"), "android .so must export lin_demo_add")
+
+	// 3. Cross-compile Android x86_64 `.so` (emulator)
+	let x64So = tmp + "/libdemo_android_x64.so"
+	let buildX64Cmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(appDir + "/src/lib.lin") + " --target x86_64-android --shared -o " + QuoteShellArg(x64So)
+	t.Equal(os.RunCmd(buildX64Cmd), 0, "lin build --target x86_64-android --shared must succeed")
+	let xb = fs.ReadText(x64So).Ok() ?? ""
+	t.Equal(ReadU16LE(xb, 16), 3) // ET_DYN
+	t.Equal(ReadU16LE(xb, 18), 62) // EM_X86_64
+	t.Assert(xb.Contains("libc.so"), "android x86_64 .so must link Bionic libc.so")
+	t.Assert(xb.Contains("lin_demo_add"), "android x86_64 .so must export lin_demo_add")
+}

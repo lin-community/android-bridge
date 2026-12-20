@@ -1,0 +1,187 @@
+//! High-level Android JNI/Kotlin bridge generation API and `std.gen` (`phase = "sem"`) runner.
+
+import std.fs
+import std.gen
+import std.os
+
+/// Generated Android bridge artifacts (C JNI glue + Kotlin wrapper) and diagnostics.
+pub struct GeneratedBridge {
+	pub cFileName: String
+	pub kotlinFileName: String
+	pub jniC: String
+	pub kotlin: String
+	pub model: BridgeModel
+}
+
+/// Generates both C JNI glue and Kotlin wrapper code from a parsed `BridgeModel`.
+pub fun GenerateFromModel(model: BridgeModel, opts: Options) -> GeneratedBridge {
+	GeneratedBridge{
+		cFileName: opts.EffectiveCFileName()
+		kotlinFileName: opts.EffectiveKotlinFileName()
+		jniC: GenerateJniC(model, opts)
+		kotlin: GenerateKotlin(model, opts)
+		model: model
+	}
+}
+
+/// Extracts a `BridgeModel` from a `std.gen.Snapshot` and generates C JNI glue + Kotlin wrapper code.
+pub fun Generate(snap: gen.Snapshot, opts: Options) -> GeneratedBridge {
+	let model = ExtractModel(snap, opts)
+	GenerateFromModel(model, opts)
+}
+
+/// Parses a `std.gen` semantic snapshot JSON string and generates C JNI glue + Kotlin wrapper code.
+pub fun GenerateFromJson(snapshotJson: String, opts: Options) -> Result[GeneratedBridge, String] {
+	match ExtractModelFromJson(snapshotJson, opts) {
+		.Ok(model) => .Ok(GenerateFromModel(model, opts))
+		.Err(e) => .Err(e)
+	}
+}
+
+/// Parses Lin source declarations directly and generates C JNI glue + Kotlin wrapper code.
+pub fun GenerateFromSource(fileName: String, src: String, opts: Options) -> GeneratedBridge {
+	let model = ExtractModelFromSource(fileName, src, opts)
+	GenerateFromModel(model, opts)
+}
+
+/// Packages generated C JNI glue, Kotlin wrapper, and source-mapped diagnostics into a `std.gen.GenOutput`.
+pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.GenOutput {
+	let bundle = Generate(snap, opts)
+	var out = gen.GenOutput.New()
+	for d in bundle.model.diagnostics {
+		if d.severity == "error" {
+			out.Error(d.file, d.line, d.message)
+		} else {
+			out.Warning(d.file, d.line, d.message)
+		}
+	}
+	out.AddFile(bundle.cFileName, bundle.jniC)
+	out.AddFile(bundle.kotlinFileName, bundle.kotlin)
+	out
+}
+
+/// Executes the Android bridge generator against an explicit `std.gen.GenInput` context,
+/// writing generated files, cleaning stale files, and emitting source-mapped diagnostics.
+pub fun RunInput(inp: gen.GenInput, opts: Options) -> I64 {
+	let snap = match gen.ParseSnapshot(inp.snapshotJson) {
+		.Ok(s) => s
+		.Err(e) => {
+			var errOut = gen.GenOutput.New()
+			errOut.Error("lin.toml", 1, e)
+			return errOut.EmitTo(inp.outputDir, inp.diagOutPath)
+		}
+	}
+	let out = BuildGenOutput(snap, opts)
+	out.EmitTo(inp.outputDir, inp.diagOutPath)
+}
+
+fun ParseBoolFlag(raw: String, fallback: Bool) -> Bool {
+	match AsciiLower(raw.Trim()) {
+		"1" | "true" | "yes" | "on" => true
+		"0" | "false" | "no" | "off" => false
+		_ => fallback
+	}
+}
+
+struct CliConfig {
+	opts: Options
+	customSnapPath: String
+	customOutDir: String
+}
+
+fun ApplyEnvAndArgsOverrides(baseOpts: Options, args: List[String]) -> CliConfig {
+	var opts = baseOpts
+	var customSnapPath = ""
+	var customOutDir = ""
+
+	let envPkg = os.Env("LIN_ANDROID_PACKAGE").Trim()
+	if envPkg.Len() > 0 {
+		opts.packageName = envPkg
+	}
+	let envCls = os.Env("LIN_ANDROID_CLASS").Trim()
+	if envCls.Len() > 0 {
+		opts.className = envCls
+	}
+	let envLib = os.Env("LIN_ANDROID_LIB").Trim()
+	if envLib.Len() > 0 {
+		opts.libName = envLib
+	}
+	let envCOut = os.Env("LIN_ANDROID_C_OUT").Trim()
+	if envCOut.Len() > 0 {
+		opts.cOutFile = envCOut
+	}
+	let envKtOut = os.Env("LIN_ANDROID_KT_OUT").Trim()
+	if envKtOut.Len() > 0 {
+		opts.kotlinOutFile = envKtOut
+	}
+	let envUseObj = os.Env("LIN_ANDROID_USE_OBJECT")
+	if envUseObj.Len() > 0 {
+		opts.useObject = ParseBoolFlag(envUseObj, opts.useObject)
+	}
+
+	var i = 1
+	for i < args.Len() {
+		let a = args[i]
+		if a == "--package" && i + 1 < args.Len() {
+			opts.packageName = args[i + 1].Trim()
+			i += 2
+		} else if a == "--class" && i + 1 < args.Len() {
+			opts.className = args[i + 1].Trim()
+			i += 2
+		} else if a == "--lib" && i + 1 < args.Len() {
+			opts.libName = args[i + 1].Trim()
+			i += 2
+		} else if a == "--c-out" && i + 1 < args.Len() {
+			opts.cOutFile = args[i + 1].Trim()
+			i += 2
+		} else if a == "--kt-out" && i + 1 < args.Len() {
+			opts.kotlinOutFile = args[i + 1].Trim()
+			i += 2
+		} else if a == "--snapshot" && i + 1 < args.Len() {
+			customSnapPath = args[i + 1].Trim()
+			i += 2
+		} else if a == "--out-dir" && i + 1 < args.Len() {
+			customOutDir = args[i + 1].Trim()
+			i += 2
+		} else if a == "--class-wrapper" {
+			opts.useObject = false
+			i += 1
+		} else if a == "--no-banner" {
+			opts.emitBanner = false
+			i += 1
+		} else {
+			i += 1
+		}
+	}
+
+	CliConfig{
+		opts: opts
+		customSnapPath: customSnapPath
+		customOutDir: customOutDir
+	}
+}
+
+/// Entrypoint helper for `lin.toml` `[[generators]]` (`phase = "sem"`) with custom default `Options`.
+/// Honors `LIN_GEN_*` compiler environment variables, `LIN_ANDROID_*` overrides, and standalone CLI flags.
+pub fun RunCliWithOptions(defaultOpts: Options) -> I64 {
+	var inp = gen.ReadInput()
+	let cfg = ApplyEnvAndArgsOverrides(defaultOpts, os.Args())
+	if cfg.customOutDir.Len() > 0 {
+		inp.outputDir = cfg.customOutDir
+	}
+	if inp.snapshotJson.Len() == 0 && cfg.customSnapPath.Len() > 0 {
+		inp.snapshotPath = cfg.customSnapPath
+		inp.snapshotJson = fs.ReadText(cfg.customSnapPath).Ok() ?? ""
+	}
+	RunInput(inp, cfg.opts)
+}
+
+/// Standard `pub fun Main() -> I64 { android_bridge.RunCli() }` entrypoint for `lin.toml` `[[generators]]`.
+pub fun RunCli() -> I64 {
+	RunCliWithOptions(Options.Default())
+}
+
+/// Alias for `RunCli()` matching `lin-community` `std.gen` generator conventions.
+pub fun RunGenerator() -> I64 {
+	RunCli()
+}

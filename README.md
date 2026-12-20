@@ -1,0 +1,108 @@
+# android-bridge
+
+Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator with a Gradle/NDK starter template for 16KB page-aligned Android shared libraries (`.so`).
+
+基于 `std.gen` 的纯 Lin Android JNI 与 Kotlin 桥接代码生成器，附带支持 16KB 页对齐 `.so` 的 Gradle/NDK 工程模板。
+
+## Features
+
+- **100% Pure Lin (`[pure]`)**: Zero external dependencies and zero FFI/native imports in library source code.
+- **Typed `BridgeModel` Extraction**:
+  - Reads Lin `@Export` functions, `@ReprC` structs/enums, `@Serialize` structs, and optional `@AndroidExport` / `@AndroidSkip` annotations from `std.gen.Snapshot`, semantic JSON snapshots, or direct Lin source.
+  - Maps `I8`/`I16`/`I32`/`I64`, `U8`/`U16`/`U32`/`U64`, `ISize`/`USize`, `F32`/`F64`, `Bool`, `String`, `List[U8]` (`ByteArray`), `Unit`, raw pointers, `@ReprC` structs/enums, and `@Serialize` structs.
+  - Emits source-mapped `std.gen` diagnostics for unsupported types, generic exports, algebraic enum payloads, and symbol collisions.
+- **C JNI Glue (`<lib>_jni.c`)**:
+  - Specification-compliant JNI name mangling (`_` -> `_1`, `.` -> `_`, `;` -> `_2`, `[` -> `_3`).
+  - Safe `jstring` UTF-8 marshaling (`GetStringUTFChars` / `ReleaseStringUTFChars`) and `jbyteArray` pinning/release (`GetByteArrayElements` / `ReleaseByteArrayElements(..., JNI_ABORT)`).
+  - `@ReprC` struct field unmarshaling (`GetFieldID`) and Kotlin object construction (`NewObject`), `JNIEnv*` exception helpers (`RuntimeException` / `IllegalArgumentException`), and `JNI_OnLoad`.
+- **Idiomatic Kotlin Wrapper (`<Class>.kt`)**:
+  - `object` (default, with `@JvmStatic external fun`) or `class` (with `companion object`) loading `System.loadLibrary("<lib>")`.
+  - Kotlin `data class` (with `contentEquals`/`contentHashCode` for `ByteArray` fields), `enum class` with `fromRaw(Int)`, Kotlin keyword backtick escaping, and safe typed wrapper methods.
+- **Android 15+ 16KB Page-Aligned Starter Template (`templates/android/`)**:
+  - `build.gradle.kts`, `CMakeLists.txt`, and `build-android.sh` targeting `aarch64-android` (`arm64-v8a`, 16KB `p_align = 0x4000`) and `x86_64-android` (`x86_64`).
+
+## Installation
+
+```toml
+[dependencies]
+"lin-community/android-bridge" = "0.1.0"
+```
+
+```bash
+lin fetch
+```
+
+## Usage with `[[generators]]` (`std.gen`)
+
+Register a `phase = "sem"` generator in your project's `lin.toml`:
+
+```toml
+[package]
+name = "my_android_core"
+version = "0.1.0"
+entry = "src"
+
+[dependencies]
+"lin-community/android-bridge" = "0.1.0"
+
+[[generators]]
+name = "android_jni"
+phase = "sem"
+entry = "tools/android_gen.lin"
+output = "android/generated"
+```
+
+Create `tools/android_gen.lin`:
+
+```lin
+import android_bridge
+
+pub fun Main() -> I64 {
+	let opts = android_bridge.Options{
+		packageName: "com.example.myapp"
+		className: "CoreBridge"
+		libName: "my_android_core"
+	}
+	android_bridge.RunCliWithOptions(opts)
+}
+```
+
+Or use `android_bridge.RunCli()` / `android_bridge.RunGenerator()`, configurable via environment variables (`LIN_ANDROID_PACKAGE`, `LIN_ANDROID_CLASS`, `LIN_ANDROID_LIB`, `LIN_ANDROID_C_OUT`, `LIN_ANDROID_KT_OUT`, `LIN_ANDROID_USE_OBJECT`) or CLI flags (`--package`, `--class`, `--lib`, `--c-out`, `--kt-out`, `--class-wrapper`, `--snapshot`, `--out-dir`, `--no-banner`).
+
+## Cross-Compiling 16KB-Aligned Android `.so` Libraries
+
+Lin natively cross-compiles 16KB page-aligned Bionic-linked Android shared libraries with zero Android NDK needed for the Lin core itself:
+
+```bash
+lin build . --target aarch64-android --shared -o src/main/jniLibs/arm64-v8a/liblin_bridge.so
+lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_bridge.so
+```
+
+See `templates/android/` (`build.gradle.kts`, `CMakeLists.txt`, `build-android.sh`) for a ready-to-use Android Library + CMake JNI setup.
+
+## Programmatic API
+
+```lin
+import android_bridge
+
+pub fun Main() -> I64 {
+	let opts = android_bridge.Options{
+		packageName: "com.acme.app"
+		className: "MathBridge"
+		libName: "acme_math"
+	}
+	let src = """
+		@Export("lin_add")
+		@NoGC
+		pub fun Add(a: I64, b: I64) -> I64 { a + b }
+		"""
+	let out = android_bridge.GenerateFromSource("src/math.lin", src, opts)
+	Println(out.jniC)
+	Println(out.kotlin)
+	0
+}
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

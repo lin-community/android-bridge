@@ -1,0 +1,1028 @@
+//! Deterministic Android JNI C glue (`<lib>_jni.c`) and Kotlin wrapper (`<Class>.kt`) code generator.
+
+import std.strings
+
+// --- JNI Name Mangling & Kotlin Keyword Escaping ---
+
+fun HexNibbleLower(v: I64) -> U8 {
+	let hex = "0123456789abcdef"
+	hex.ByteAt(v & 15)
+}
+
+/// Mangles a single JNI identifier segment according to the JNI Specification:
+/// `_` -> `_1`, `;` -> `_2`, `[` -> `_3`, `.` and `/` -> `_`.
+pub fun JniMangleIdent(ident: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < ident.Len() {
+		let b = ident.ByteAt(i)
+		if b == b'_' {
+			sb.Append("_1")
+		} else if b == b';' {
+			sb.Append("_2")
+		} else if b == b'[' {
+			sb.Append("_3")
+		} else if b == b'.' || b == b'/' {
+			sb.Append("_")
+		} else if b < 128u8 {
+			sb.AppendByte(b)
+		} else {
+			let v = b as I64
+			sb.Append("_000")
+			sb.AppendByte(HexNibbleLower(v >> 4))
+			sb.AppendByte(HexNibbleLower(v))
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Computes the full JNI C function symbol `Java_<pkg>_<Class>_<method>` with proper JNI mangling.
+/// Package dots `.` become `_`, while literal underscores `_` in package, class, or method names become `_1`.
+pub fun JniFuncSymbol(packageName: String, className: String, methodName: String) -> String {
+	let sb = StringBuilder.New()
+	sb.Append("Java_")
+	let pkg = packageName.Trim()
+	if pkg.Len() > 0 {
+		var segIdx = 0
+		for seg in pkg.Split(".") {
+			if segIdx > 0 {
+				sb.Append("_")
+			}
+			sb.Append(JniMangleIdent(seg))
+			segIdx += 1
+		}
+		sb.Append("_")
+	}
+	sb.Append(JniMangleIdent(className.Trim()))
+	sb.Append("_")
+	sb.Append(JniMangleIdent(methodName.Trim()))
+	sb.Build()
+}
+
+/// Returns `true` if `ident` is a Kotlin hard keyword requiring backtick escaping.
+pub fun IsKotlinKeyword(ident: String) -> Bool {
+	match ident {
+		"as" | "break" | "class" | "continue" | "do" | "else" | "false" | "for" => true
+		"fun" | "if" | "in" | "interface" | "is" | "null" | "object" | "package" => true
+		"return" | "super" | "this" | "throw" | "true" | "try" | "typealias" | "typeof" => true
+		"val" | "var" | "when" | "while" => true
+		_ => false
+	}
+}
+
+/// Escapes Kotlin hard keywords with backticks (e.g. `when` -> `` `when` ``, `in` -> `` `in` ``).
+pub fun EscapeKotlinIdent(ident: String) -> String {
+	let t = ident.Trim()
+	if t.Len() == 0 { return "arg" }
+	if IsKotlinKeyword(t) { return "`" + t + "`" }
+	t
+}
+
+fun EscapeCString(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'"' {
+			sb.Append("\\\"")
+		} else if b == b'\\' {
+			sb.Append("\\\\")
+		} else if b == b'\n' {
+			sb.Append("\\n")
+		} else if b == b'\r' {
+			sb.Append("\\r")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun SanitizeDocComment(s: String) -> String {
+	s.Replace("\r\n", "\n").Replace("\r", "\n").Replace("*/", "*\\/")
+}
+
+fun AppendKDoc(sb: StringBuilder, indent: String, doc: String) {
+	let clean = SanitizeDocComment(doc.Trim())
+	if clean.Len() == 0 { return }
+	if !clean.Contains("\n") {
+		sb.Append(indent + "/** " + clean + " */\n")
+		return
+	}
+	sb.Append(indent + "/**\n")
+	for ln in clean.Split("\n") {
+		let t = ln.Trim()
+		if t.Len() > 0 {
+			sb.Append(indent + " * " + t + "\n")
+		} else {
+			sb.Append(indent + " *\n")
+		}
+	}
+	sb.Append(indent + " */\n")
+}
+
+// --- Deterministic Sorting ---
+
+fun CopyAndSortEnums(src: List[BridgeEnum]) -> List[BridgeEnum] {
+	var out: List[BridgeEnum] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}
+
+fun CopyAndSortStructs(src: List[BridgeStruct]) -> List[BridgeStruct] {
+	var out: List[BridgeStruct] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}
+
+fun CopyAndSortFuncs(src: List[BridgeFunc]) -> List[BridgeFunc] {
+	var out: List[BridgeFunc] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}
+
+// --- Type Mapping Helpers ---
+
+fun LookupStruct(structs: List[BridgeStruct], name: String) -> ?BridgeStruct {
+	for st in structs {
+		if st.kotlinName == name || st.name == name { return .Some(st) }
+	}
+	.None
+}
+
+fun IsReprCStructName(structs: List[BridgeStruct], name: String) -> Bool {
+	match LookupStruct(structs, name) {
+		.Some(st) => st.isReprC
+		.None => false
+	}
+}
+
+fun CBaseTypeForEnum(baseType: String) -> String {
+	match baseType.Trim() {
+		"I8" => "int8_t"
+		"I16" => "int16_t"
+		"I64" => "int64_t"
+		"U8" => "uint8_t"
+		"U16" => "uint16_t"
+		"U32" => "uint32_t"
+		"U64" => "uint64_t"
+		_ => "int32_t"
+	}
+}
+
+fun CTypeForScalar(bt: BridgeType) -> String {
+	match bt {
+		.Unit => "void"
+		.Bool => "bool"
+		.I8 => "int8_t"
+		.I16 => "int16_t"
+		.I32 => "int32_t"
+		.I64 => "int64_t"
+		.U8 => "uint8_t"
+		.U16 => "uint16_t"
+		.U32 => "uint32_t"
+		.U64 => "uint64_t"
+		.ISize => "intptr_t"
+		.USize => "uintptr_t"
+		.F32 => "float"
+		.F64 => "double"
+		.RawPtr(inner) => match inner {
+			"U8" => "uint8_t*"
+			"I8" | "CChar" => "char*"
+			_ => "void*"
+		}
+		.Enum(name) => name
+		.Struct(name) => name
+		_ => "void*"
+	}
+}
+
+fun JniTypeForBridgeType(bt: BridgeType, structs: List[BridgeStruct]) -> String {
+	match bt {
+		.Unit => "void"
+		.Bool => "jboolean"
+		.I8 | .U8 => "jbyte"
+		.I16 | .U16 => "jshort"
+		.I32 | .U32 => "jint"
+		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "jlong"
+		.F32 => "jfloat"
+		.F64 => "jdouble"
+		.String => "jstring"
+		.Bytes => "jbyteArray"
+		.Enum(_) => "jint"
+		.Struct(name) => if IsReprCStructName(structs, name) { "jobject" } else { "jbyteArray" }
+		.Unsupported(_) => "void"
+	}
+}
+
+fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	match bt {
+		.Unit => "V"
+		.Bool => "Z"
+		.I8 | .U8 => "B"
+		.I16 | .U16 => "S"
+		.I32 | .U32 | .Enum(_) => "I"
+		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "J"
+		.F32 => "F"
+		.F64 => "D"
+		.String => "Ljava/lang/String;"
+		.Bytes => "[B"
+		.Struct(name) => {
+			if IsReprCStructName(structs, name) {
+				if pkgSlash.Len() > 0 { return "L" + pkgSlash + "/" + name + ";" }
+				return "L" + name + ";"
+			}
+			"[B"
+		}
+		.Unsupported(_) => "V"
+	}
+}
+
+fun JniGetFieldFn(bt: BridgeType) -> String {
+	match bt {
+		.Bool => "GetBooleanField"
+		.I8 | .U8 => "GetByteField"
+		.I16 | .U16 => "GetShortField"
+		.I32 | .U32 | .Enum(_) => "GetIntField"
+		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "GetLongField"
+		.F32 => "GetFloatField"
+		.F64 => "GetDoubleField"
+		_ => "GetObjectField"
+	}
+}
+
+fun KotlinTypeForBridgeType(bt: BridgeType) -> String {
+	match bt {
+		.Unit => "Unit"
+		.Bool => "Boolean"
+		.I8 | .U8 => "Byte"
+		.I16 | .U16 => "Short"
+		.I32 | .U32 => "Int"
+		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "Long"
+		.F32 => "Float"
+		.F64 => "Double"
+		.String => "String"
+		.Bytes => "ByteArray"
+		.Struct(name) => name
+		.Enum(name) => name
+		.Unsupported(_) => "Any"
+	}
+}
+
+fun KotlinJniExternalType(bt: BridgeType, structs: List[BridgeStruct]) -> String {
+	match bt {
+		.Enum(_) => "Int"
+		.Struct(name) => if IsReprCStructName(structs, name) { name } else { "ByteArray" }
+		_ => KotlinTypeForBridgeType(bt)
+	}
+}
+
+fun NeedsKotlinWrapper(fn: BridgeFunc, structs: List[BridgeStruct]) -> Bool {
+	match fn.retType {
+		.Enum(_) => return true
+		.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+		_ => {}
+	}
+	for p in fn.params {
+		match p.typ {
+			.Enum(_) => return true
+			.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+			_ => {}
+		}
+	}
+	false
+}
+
+fun CapitalizeFirstAscii(s: String) -> String {
+	if s.Len() == 0 { return "Call" }
+	let sb = StringBuilder.New()
+	sb.AppendByte(ByteToAsciiUpper(s.ByteAt(0)))
+	if s.Len() > 1 {
+		sb.Append(s.Slice(1, s.Len()))
+	}
+	sb.Build()
+}
+
+fun EffectiveJniMethodName(fn: BridgeFunc, structs: List[BridgeStruct]) -> String {
+	if NeedsKotlinWrapper(fn, structs) {
+		return "native" + CapitalizeFirstAscii(fn.kotlinName)
+	}
+	fn.kotlinName
+}
+
+fun JniDefaultReturnExpr(bt: BridgeType) -> String {
+	match bt {
+		.Unit => ""
+		.Bool => "JNI_FALSE"
+		.F32 => "0.0f"
+		.F64 => "0.0"
+		.String | .Bytes | .Struct(_) => "NULL"
+		_ => "0"
+	}
+}
+
+// --- C JNI Glue Code Generator ---
+
+fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct]) -> String {
+	let sb = StringBuilder.New()
+	let retC = match fn.retType {
+		.String => "const char*"
+		.Bytes => "const uint8_t*"
+		.Struct(name) => if IsReprCStructName(structs, name) { name } else { "const uint8_t*" }
+		_ => CTypeForScalar(fn.retType)
+	}
+	sb.Append("extern " + retC + " " + fn.cSymbol + "(")
+	var first = true
+	for p in fn.params {
+		if !first {
+			sb.Append(", ")
+		}
+		first = false
+		match p.typ {
+			.String => sb.Append("const char* " + p.name + "_ptr, int64_t " + p.name + "_len")
+			.Bytes => sb.Append("const uint8_t* " + p.name + "_ptr, int64_t " + p.name + "_len")
+			.Struct(name) => {
+				if IsReprCStructName(structs, name) {
+					sb.Append("const " + name + "* " + p.name)
+				} else {
+					sb.Append("const uint8_t* " + p.name + "_ptr, int64_t " + p.name + "_len")
+				}
+			}
+			_ => sb.Append(CTypeForScalar(p.typ) + " " + p.name)
+		}
+	}
+	let needsOutLen = match fn.retType {
+		.Bytes => true
+		.Struct(name) => !IsReprCStructName(structs, name)
+		_ => false
+	}
+	if needsOutLen {
+		if !first {
+			sb.Append(", ")
+		}
+		first = false
+		sb.Append("int64_t* out_len")
+	}
+	if first {
+		sb.Append("void")
+	}
+	sb.Append(");")
+	sb.Build()
+}
+
+fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	let sb = StringBuilder.New()
+	let jniClassPath = if pkgSlash.Len() > 0 { pkgSlash + "/" + st.kotlinName } else { st.kotlinName }
+
+	// Unmarshal jobject -> C struct
+	sb.Append("static bool lin_jni_unmarshal_" + st.kotlinName + "(JNIEnv* env, jobject obj, " + st.kotlinName + "* out) {\n")
+	sb.Append("    if (obj == NULL || out == NULL) {\n")
+	sb.Append("        lin_jni_throw_illegal_argument(env, \"" + EscapeCString(st.kotlinName) + " must not be null\");\n")
+	sb.Append("        return false;\n")
+	sb.Append("    }\n")
+	sb.Append("    jclass cls = (*env)->GetObjectClass(env, obj);\n")
+	sb.Append("    if (cls == NULL) { return false; }\n")
+	for fld in st.fields {
+		let sig = JniFieldSignature(fld.typ, pkgSlash, structs)
+		let getFn = JniGetFieldFn(fld.typ)
+		sb.Append("    jfieldID fid_" + fld.name + " = (*env)->GetFieldID(env, cls, \"" + EscapeCString(fld.kotlinName) + "\", \"" + sig + "\");\n")
+		sb.Append("    if (fid_" + fld.name + " == NULL) { (*env)->DeleteLocalRef(env, cls); return false; }\n")
+		match fld.typ {
+			.Bool => sb.Append("    out->" + fld.name + " = ((*env)->GetBooleanField(env, obj, fid_" + fld.name + ") == JNI_TRUE);\n")
+			.RawPtr(_) => sb.Append("    out->" + fld.name + " = (" + CTypeForScalar(fld.typ) + ")(uintptr_t)(*env)->GetLongField(env, obj, fid_" + fld.name + ");\n")
+			_ => sb.Append("    out->" + fld.name + " = (" + CTypeForScalar(fld.typ) + ")(*env)->" + getFn + "(env, obj, fid_" + fld.name + ");\n")
+		}
+	}
+	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
+	sb.Append("    return true;\n")
+	sb.Append("}\n\n")
+
+	// Marshal C struct -> jobject
+	let ctorSigSb = StringBuilder.New()
+	ctorSigSb.Append("(")
+	for fld in st.fields {
+		ctorSigSb.Append(JniFieldSignature(fld.typ, pkgSlash, structs))
+	}
+	ctorSigSb.Append(")V")
+	let ctorSig = ctorSigSb.Build()
+
+	sb.Append("static jobject lin_jni_marshal_" + st.kotlinName + "(JNIEnv* env, const " + st.kotlinName + "* val) {\n")
+	sb.Append("    jclass cls = (*env)->FindClass(env, \"" + EscapeCString(jniClassPath) + "\");\n")
+	sb.Append("    if (cls == NULL) { return NULL; }\n")
+	sb.Append("    jmethodID ctor = (*env)->GetMethodID(env, cls, \"<init>\", \"" + ctorSig + "\");\n")
+	sb.Append("    if (ctor == NULL) { (*env)->DeleteLocalRef(env, cls); return NULL; }\n")
+	sb.Append("    jobject obj = (*env)->NewObject(env, cls, ctor")
+	for fld in st.fields {
+		sb.Append(", ")
+		match fld.typ {
+			.Bool => sb.Append("(jboolean)(val->" + fld.name + " ? JNI_TRUE : JNI_FALSE)")
+			.RawPtr(_) => sb.Append("(jlong)(uintptr_t)(val->" + fld.name + ")")
+			_ => sb.Append("(" + JniTypeForBridgeType(fld.typ, structs) + ")(val->" + fld.name + ")")
+		}
+	}
+	sb.Append(");\n")
+	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
+	sb.Append("    return obj;\n")
+	sb.Append("}\n")
+	sb.Build()
+}
+
+fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStruct]) -> String {
+	let sb = StringBuilder.New()
+	let jniMethod = EffectiveJniMethodName(fn, structs)
+	let sym = JniFuncSymbol(opts.packageName, opts.className, jniMethod)
+	let jRet = JniTypeForBridgeType(fn.retType, structs)
+	let recvDecl = if opts.useObject { "jclass clazz" } else { "jobject thiz" }
+	let recvName = if opts.useObject { "clazz" } else { "thiz" }
+	let defaultRet = JniDefaultReturnExpr(fn.retType)
+	let retErrStmt = if defaultRet.Len() > 0 { "return " + defaultRet + ";" } else { "return;" }
+
+	sb.Append("JNIEXPORT " + jRet + " JNICALL " + sym + "(JNIEnv* env, " + recvDecl)
+	for p in fn.params {
+		sb.Append(", " + JniTypeForBridgeType(p.typ, structs) + " " + p.name)
+	}
+	sb.Append(") {\n")
+	sb.Append("    (void)env;\n")
+	sb.Append("    (void)" + recvName + ";\n")
+
+	let cleanupLines: List[String] = []
+	let callArgs: List[String] = []
+
+	// Marshal parameters into C variables and track cleanup calls.
+	for p in fn.params {
+		match p.typ {
+			.String => {
+				sb.Append("    if (" + p.name + " == NULL) {\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    const char* c_" + p.name + "_ptr = (*env)->GetStringUTFChars(env, " + p.name + ", NULL);\n")
+				sb.Append("    if (c_" + p.name + "_ptr == NULL) {\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    int64_t c_" + p.name + "_len = (int64_t)(*env)->GetStringUTFLength(env, " + p.name + ");\n")
+				cleanupLines.Push("(*env)->ReleaseStringUTFChars(env, " + p.name + ", c_" + p.name + "_ptr);")
+				callArgs.Push("c_" + p.name + "_ptr")
+				callArgs.Push("c_" + p.name + "_len")
+			}
+			.Bytes => {
+				sb.Append("    if (" + p.name + " == NULL) {\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    jsize c_" + p.name + "_jlen = (*env)->GetByteArrayLength(env, " + p.name + ");\n")
+				sb.Append("    jbyte* c_" + p.name + "_elems = (*env)->GetByteArrayElements(env, " + p.name + ", NULL);\n")
+				sb.Append("    if (c_" + p.name + "_elems == NULL && c_" + p.name + "_jlen > 0) {\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+				callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
+				callArgs.Push("(int64_t)c_" + p.name + "_jlen")
+			}
+			.Struct(name) => {
+				if IsReprCStructName(structs, name) {
+					sb.Append("    " + name + " c_" + p.name + ";\n")
+					sb.Append("    memset(&c_" + p.name + ", 0, sizeof(c_" + p.name + "));\n")
+					sb.Append("    if (!lin_jni_unmarshal_" + name + "(env, " + p.name + ", &c_" + p.name + ")) {\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					callArgs.Push("&c_" + p.name)
+				} else {
+					sb.Append("    if (" + p.name + " == NULL) {\n")
+					sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					sb.Append("    jsize c_" + p.name + "_jlen = (*env)->GetByteArrayLength(env, " + p.name + ");\n")
+					sb.Append("    jbyte* c_" + p.name + "_elems = (*env)->GetByteArrayElements(env, " + p.name + ", NULL);\n")
+					sb.Append("    if (c_" + p.name + "_elems == NULL && c_" + p.name + "_jlen > 0) {\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+					callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
+					callArgs.Push("(int64_t)c_" + p.name + "_jlen")
+				}
+			}
+			.Bool => {
+				callArgs.Push("(" + p.name + " == JNI_TRUE)")
+			}
+			.RawPtr(_) => {
+				callArgs.Push("(" + CTypeForScalar(p.typ) + ")(uintptr_t)" + p.name)
+			}
+			_ => {
+				callArgs.Push("(" + CTypeForScalar(p.typ) + ")" + p.name)
+			}
+		}
+	}
+
+	let retNeedsOutLen = match fn.retType {
+
+		.Bytes => true
+		.Struct(name) => !IsReprCStructName(structs, name)
+		_ => false
+	}
+
+	if retNeedsOutLen {
+		sb.Append("    int64_t out_len = 0;\n")
+		callArgs.Push("&out_len")
+	}
+
+	let argStrSb = StringBuilder.New()
+	var ai = 0
+	for ca in callArgs {
+		if ai > 0 {
+			argStrSb.Append(", ")
+		}
+		argStrSb.Append(ca)
+		ai += 1
+	}
+	let callExpr = fn.cSymbol + "(" + argStrSb.Build() + ")"
+
+	match fn.retType {
+		.Unit => {
+			sb.Append("    " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+		}
+		.String => {
+			sb.Append("    const char* c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    if (c_res == NULL) {\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned NULL string\");\n")
+			sb.Append("        return NULL;\n")
+			sb.Append("    }\n")
+			sb.Append("    return (*env)->NewStringUTF(env, c_res);\n")
+		}
+		.Bytes => {
+			sb.Append("    const uint8_t* c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    if (out_len < 0) {\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative byte length\");\n")
+			sb.Append("        return NULL;\n")
+			sb.Append("    }\n")
+			sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
+			sb.Append("    if (j_out == NULL) { return NULL; }\n")
+			sb.Append("    if (c_res != NULL && out_len > 0) {\n")
+			sb.Append("        (*env)->SetByteArrayRegion(env, j_out, 0, (jsize)out_len, (const jbyte*)c_res);\n")
+			sb.Append("    }\n")
+			sb.Append("    return j_out;\n")
+		}
+		.Struct(name) => {
+			if IsReprCStructName(structs, name) {
+				sb.Append("    " + name + " c_res = " + callExpr + ";\n")
+				var ci = cleanupLines.Len() - 1
+				for ci >= 0 {
+					sb.Append("    " + cleanupLines[ci] + "\n")
+					ci -= 1
+				}
+				sb.Append("    return lin_jni_marshal_" + name + "(env, &c_res);\n")
+			} else {
+				sb.Append("    const uint8_t* c_res = " + callExpr + ";\n")
+				var ci = cleanupLines.Len() - 1
+				for ci >= 0 {
+					sb.Append("    " + cleanupLines[ci] + "\n")
+					ci -= 1
+				}
+				sb.Append("    if (out_len < 0) {\n")
+				sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative payload length\");\n")
+				sb.Append("        return NULL;\n")
+				sb.Append("    }\n")
+				sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
+				sb.Append("    if (j_out == NULL) { return NULL; }\n")
+				sb.Append("    if (c_res != NULL && out_len > 0) {\n")
+				sb.Append("        (*env)->SetByteArrayRegion(env, j_out, 0, (jsize)out_len, (const jbyte*)c_res);\n")
+				sb.Append("    }\n")
+				sb.Append("    return j_out;\n")
+			}
+		}
+		.Bool => {
+			sb.Append("    bool c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return c_res ? JNI_TRUE : JNI_FALSE;\n")
+		}
+		.RawPtr(_) => {
+			sb.Append("    " + CTypeForScalar(fn.retType) + " c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return (jlong)(uintptr_t)c_res;\n")
+		}
+		_ => {
+			sb.Append("    " + CTypeForScalar(fn.retType) + " c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return (" + jRet + ")c_res;\n")
+		}
+	}
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Generates deterministic C JNI glue source (`<lib>_jni.c`) from a `BridgeModel`.
+pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
+	let enums = CopyAndSortEnums(model.enums)
+	let structs = CopyAndSortStructs(model.structs)
+	let funcs = CopyAndSortFuncs(model.functions)
+	let pkgSlash = opts.packageName.Trim().Replace(".", "/")
+	let jniVer = if opts.jniVersion.Trim().Len() > 0 { opts.jniVersion.Trim() } else { "JNI_VERSION_1_6" }
+
+	let sb = StringBuilder.New()
+	if opts.emitBanner {
+		sb.Append("// Code generated by lin-community/android-bridge. DO NOT EDIT.\n\n")
+	}
+	sb.Append("#include <jni.h>\n")
+	sb.Append("#include <stdbool.h>\n")
+	sb.Append("#include <stddef.h>\n")
+	sb.Append("#include <stdint.h>\n")
+	sb.Append("#include <stdlib.h>\n")
+	sb.Append("#include <string.h>\n\n")
+
+	sb.Append("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
+
+	// Exception helpers
+	sb.Append("static void lin_jni_throw_exception(JNIEnv* env, const char* class_name, const char* message) {\n")
+	sb.Append("    if (env == NULL || (*env)->ExceptionCheck(env)) {\n")
+	sb.Append("        return;\n")
+	sb.Append("    }\n")
+	sb.Append("    jclass exc = (*env)->FindClass(env, class_name);\n")
+	sb.Append("    if (exc != NULL) {\n")
+	sb.Append("        (*env)->ThrowNew(env, exc, message != NULL ? message : \"Lin native error\");\n")
+	sb.Append("        (*env)->DeleteLocalRef(env, exc);\n")
+	sb.Append("    }\n")
+	sb.Append("}\n\n")
+
+	sb.Append("static void lin_jni_throw_runtime_exception(JNIEnv* env, const char* message) {\n")
+	sb.Append("    lin_jni_throw_exception(env, \"java/lang/RuntimeException\", message);\n")
+	sb.Append("}\n\n")
+
+	sb.Append("static void lin_jni_throw_illegal_argument(JNIEnv* env, const char* message) {\n")
+	sb.Append("    lin_jni_throw_exception(env, \"java/lang/IllegalArgumentException\", message);\n")
+	sb.Append("}\n\n")
+
+	// C enum typedefs
+	for en in enums {
+		sb.Append("typedef " + CBaseTypeForEnum(en.baseType) + " " + en.kotlinName + ";\n")
+		for vr in en.variants {
+			sb.Append("#define " + en.kotlinName + "_" + vr.name + " ((" + en.kotlinName + ")" + I64ToString(vr.rawValue) + ")\n")
+		}
+		sb.Append("\n")
+	}
+
+	// C @ReprC struct typedefs
+	for st in structs {
+		if !st.isReprC { continue }
+		sb.Append("typedef struct {\n")
+		for fld in st.fields {
+			sb.Append("    " + CTypeForScalar(fld.typ) + " " + fld.name + ";\n")
+		}
+		sb.Append("} " + st.kotlinName + ";\n\n")
+	}
+
+	// Lin @Export extern prototypes
+	if funcs.Len() > 0 {
+		sb.Append("/* Lin C-ABI @Export symbols */\n")
+		for fn in funcs {
+			sb.Append(RenderLinExternPrototype(fn, structs) + "\n")
+		}
+		sb.Append("\n")
+	}
+
+	// Struct marshaling helpers for @ReprC structs used in function signatures
+	let usedReprCStructs: Set[String] = []
+	for fn in funcs {
+		match fn.retType {
+			.Struct(name) => if IsReprCStructName(structs, name) { usedReprCStructs.Add(name) }
+			_ => {}
+		}
+		for p in fn.params {
+			match p.typ {
+				.Struct(name) => if IsReprCStructName(structs, name) { usedReprCStructs.Add(name) }
+				_ => {}
+			}
+		}
+	}
+	for st in structs {
+		if st.isReprC && usedReprCStructs.Has(st.kotlinName) {
+			sb.Append(RenderJniStructHelpers(st, pkgSlash, structs) + "\n")
+		}
+	}
+
+	// JNI_OnLoad
+	sb.Append("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {\n")
+	sb.Append("    (void)reserved;\n")
+	sb.Append("    JNIEnv* env = NULL;\n")
+	sb.Append("    if (vm == NULL || (*vm)->GetEnv(vm, (void**)&env, " + jniVer + ") != JNI_OK) {\n")
+	sb.Append("        return JNI_ERR;\n")
+	sb.Append("    }\n")
+	sb.Append("    return " + jniVer + ";\n")
+	sb.Append("}\n")
+
+	// JNI function stubs
+	for fn in funcs {
+		sb.Append("\n")
+		sb.Append(RenderJniFunctionStub(fn, opts, structs))
+	}
+
+	sb.Append("\n#ifdef __cplusplus\n}\n#endif\n")
+	sb.Build()
+}
+
+// --- Idiomatic Kotlin Wrapper Generator ---
+
+fun StructHasByteArrayField(st: BridgeStruct) -> Bool {
+	for fld in st.fields {
+		match fld.typ {
+			.Bytes => return true
+			_ => {}
+		}
+	}
+	false
+}
+
+fun RenderKotlinEnum(en: BridgeEnum) -> String {
+	let sb = StringBuilder.New()
+	AppendKDoc(sb, "", en.doc)
+	sb.Append("enum class " + en.kotlinName + "(val rawValue: Int) {\n")
+	var vi = 0
+	for vr in en.variants {
+		let term = if vi + 1 < en.variants.Len() { "," } else { ";" }
+		sb.Append("    " + EscapeKotlinIdent(vr.name) + "(" + I64ToString(vr.rawValue) + ")" + term + "\n")
+		vi += 1
+	}
+	sb.Append("\n    companion object {\n")
+	sb.Append("        fun fromRaw(value: Int): " + en.kotlinName + " =\n")
+	sb.Append("            entries.firstOrNull { it.rawValue == value }\n")
+	sb.Append("                ?: throw IllegalArgumentException(\"Unknown " + en.kotlinName + " rawValue: $value\")\n")
+	sb.Append("    }\n")
+	sb.Append("}\n")
+	sb.Build()
+}
+
+fun RenderKotlinDataClass(st: BridgeStruct) -> String {
+	let sb = StringBuilder.New()
+	AppendKDoc(sb, "", st.doc)
+	if st.fields.Len() == 0 {
+		sb.Append("class " + st.kotlinName + "\n")
+		return sb.Build()
+	}
+	sb.Append("data class " + st.kotlinName + "(\n")
+	var fi = 0
+	for fld in st.fields {
+		let comma = if fi + 1 < st.fields.Len() { "," } else { "" }
+		let ktType = KotlinTypeForBridgeType(fld.typ)
+		let mutKw = if fld.isLet { "val" } else { "val" }
+		sb.Append("    " + mutKw + " " + EscapeKotlinIdent(fld.kotlinName) + ": " + ktType + comma + "\n")
+		fi += 1
+	}
+	if !StructHasByteArrayField(st) {
+		sb.Append(")\n")
+		return sb.Build()
+	}
+	sb.Append(") {\n")
+	sb.Append("    override fun equals(other: Any?): Boolean {\n")
+	sb.Append("        if (this === other) return true\n")
+	sb.Append("        if (other !is " + st.kotlinName + ") return false\n")
+	for fld in st.fields {
+		let kName = EscapeKotlinIdent(fld.kotlinName)
+		match fld.typ {
+			.Bytes => sb.Append("        if (!" + kName + ".contentEquals(other." + kName + ")) return false\n")
+			_ => sb.Append("        if (" + kName + " != other." + kName + ") return false\n")
+		}
+	}
+	sb.Append("        return true\n")
+	sb.Append("    }\n\n")
+	sb.Append("    override fun hashCode(): Int {\n")
+	sb.Append("        var result = 1\n")
+	for fld in st.fields {
+		let kName = EscapeKotlinIdent(fld.kotlinName)
+		match fld.typ {
+			.Bytes => sb.Append("        result = 31 * result + " + kName + ".contentHashCode()\n")
+			_ => sb.Append("        result = 31 * result + " + kName + ".hashCode()\n")
+		}
+	}
+	sb.Append("        return result\n")
+	sb.Append("    }\n")
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Generates an idiomatic Kotlin wrapper (`<Class>.kt`) loading `libName` and exposing typed methods & data classes.
+pub fun GenerateKotlin(model: BridgeModel, opts: Options) -> String {
+	let enums = CopyAndSortEnums(model.enums)
+	let structs = CopyAndSortStructs(model.structs)
+	let funcs = CopyAndSortFuncs(model.functions)
+	let pkg = opts.packageName.Trim()
+	let cls = if opts.className.Trim().Len() > 0 { opts.className.Trim() } else { "LinBridge" }
+	let lib = if opts.libName.Trim().Len() > 0 { opts.libName.Trim() } else { "lin_bridge" }
+
+	let sb = StringBuilder.New()
+	if opts.emitBanner {
+		sb.Append("// Code generated by lin-community/android-bridge. DO NOT EDIT.\n\n")
+	}
+	sb.Append("@file:Suppress(\"unused\")\n\n")
+	if pkg.Len() > 0 {
+		sb.Append("package " + pkg + "\n\n")
+	}
+
+	for en in enums {
+		sb.Append(RenderKotlinEnum(en))
+		sb.Append("\n")
+	}
+
+	for st in structs {
+		sb.Append(RenderKotlinDataClass(st))
+		sb.Append("\n")
+	}
+
+	if opts.useObject {
+		sb.Append("object " + cls + " {\n")
+		sb.Append("    init {\n")
+		sb.Append("        System.loadLibrary(\"" + EscapeCString(lib) + "\")\n")
+		sb.Append("    }\n")
+	} else {
+		sb.Append("class " + cls + " {\n")
+		sb.Append("    companion object {\n")
+		sb.Append("        init {\n")
+		sb.Append("            System.loadLibrary(\"" + EscapeCString(lib) + "\")\n")
+		sb.Append("        }\n")
+		sb.Append("    }\n")
+	}
+
+	for fn in funcs {
+		sb.Append("\n")
+		let wrapped = NeedsKotlinWrapper(fn, structs)
+		if !wrapped {
+			AppendKDoc(sb, "    ", fn.doc)
+			if opts.useObject {
+				sb.Append("    @JvmStatic\n")
+			}
+			sb.Append("    external fun " + EscapeKotlinIdent(fn.kotlinName) + "(")
+			var pi = 0
+			for p in fn.params {
+				if pi > 0 {
+					sb.Append(", ")
+				}
+				sb.Append(EscapeKotlinIdent(p.kotlinName) + ": " + KotlinJniExternalType(p.typ, structs))
+				pi += 1
+			}
+			sb.Append(")")
+			match fn.retType {
+				.Unit => sb.Append("\n")
+				_ => sb.Append(": " + KotlinJniExternalType(fn.retType, structs) + "\n")
+			}
+		} else {
+			let nativeName = EffectiveJniMethodName(fn, structs)
+			if opts.useObject {
+				sb.Append("    @JvmStatic\n")
+			}
+			sb.Append("    private external fun " + EscapeKotlinIdent(nativeName) + "(")
+			var pi = 0
+			for p in fn.params {
+				if pi > 0 {
+					sb.Append(", ")
+				}
+				sb.Append(EscapeKotlinIdent(p.kotlinName) + ": " + KotlinJniExternalType(p.typ, structs))
+				pi += 1
+			}
+			sb.Append(")")
+			match fn.retType {
+				.Unit => sb.Append("\n")
+				_ => sb.Append(": " + KotlinJniExternalType(fn.retType, structs) + "\n")
+			}
+
+			// Emit safe typed wrapper delegating to `native<Name>`
+			sb.Append("\n")
+			AppendKDoc(sb, "    ", fn.doc)
+			sb.Append("    fun " + EscapeKotlinIdent(fn.kotlinName) + "(")
+			var wpi = 0
+			for p in fn.params {
+				if wpi > 0 {
+					sb.Append(", ")
+				}
+				let pKtType = match p.typ {
+					.Struct(name) => if IsReprCStructName(structs, name) { name } else { "ByteArray" }
+					_ => KotlinTypeForBridgeType(p.typ)
+				}
+				sb.Append(EscapeKotlinIdent(p.kotlinName) + ": " + pKtType)
+				wpi += 1
+			}
+			sb.Append(")")
+			let wRetType = match fn.retType {
+				.Struct(name) => if IsReprCStructName(structs, name) { name } else { "ByteArray" }
+				_ => KotlinTypeForBridgeType(fn.retType)
+			}
+			match fn.retType {
+				.Unit => sb.Append(" {\n")
+				_ => sb.Append(": " + wRetType + " {\n")
+			}
+
+			let callSb = StringBuilder.New()
+			callSb.Append(EscapeKotlinIdent(nativeName) + "(")
+			var ci = 0
+			for p in fn.params {
+				if ci > 0 {
+					callSb.Append(", ")
+				}
+				let pIdent = EscapeKotlinIdent(p.kotlinName)
+				match p.typ {
+					.Enum(_) => callSb.Append(pIdent + ".rawValue")
+					_ => callSb.Append(pIdent)
+				}
+				ci += 1
+			}
+			callSb.Append(")")
+			let callExpr = callSb.Build()
+
+			match fn.retType {
+				.Unit => sb.Append("        " + callExpr + "\n")
+				.Enum(eName) => sb.Append("        return " + eName + ".fromRaw(" + callExpr + ")\n")
+				_ => sb.Append("        return " + callExpr + "\n")
+			}
+			sb.Append("    }\n")
+		}
+	}
+
+	sb.Append("}\n")
+	sb.Build()
+}
