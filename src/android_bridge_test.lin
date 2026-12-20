@@ -102,6 +102,81 @@ fun FindCCompiler() -> String {
 	""
 }
 
+fun MinimalJniHeaderStub() -> String {
+	"""
+		#ifndef LIN_TEST_JNI_H
+		#define LIN_TEST_JNI_H
+		#include <stddef.h>
+		#include <stdint.h>
+		#define JNIEXPORT
+		#define JNICALL
+		#define JNI_VERSION_1_6 0x00010006
+		#define JNI_OK 0
+		#define JNI_ERR (-1)
+		#define JNI_TRUE 1
+		#define JNI_FALSE 0
+		#define JNI_ABORT 2
+		typedef uint8_t jboolean;
+		typedef int8_t jbyte;
+		typedef uint16_t jchar;
+		typedef int16_t jshort;
+		typedef int32_t jint;
+		typedef int64_t jlong;
+		typedef float jfloat;
+		typedef double jdouble;
+		typedef jint jsize;
+		struct _jobject;
+		typedef struct _jobject* jobject;
+		typedef jobject jclass;
+		typedef jobject jstring;
+		typedef jobject jarray;
+		typedef jarray jbyteArray;
+		struct _jmethodID;
+		typedef struct _jmethodID* jmethodID;
+		struct _jfieldID;
+		typedef struct _jfieldID* jfieldID;
+		struct JNINativeInterface_;
+		typedef const struct JNINativeInterface_* JNIEnv;
+		typedef const struct JNINativeInterface_* JavaVM;
+		struct JNINativeInterface_ {
+			jint (*GetEnv)(JavaVM*, void**, jint);
+			jboolean (*ExceptionCheck)(JNIEnv*);
+			jint (*ThrowNew)(JNIEnv*, jclass, const char*);
+			jclass (*FindClass)(JNIEnv*, const char*);
+			void (*DeleteLocalRef)(JNIEnv*, jobject);
+			jobject (*NewGlobalRef)(JNIEnv*, jobject);
+			void (*DeleteGlobalRef)(JNIEnv*, jobject);
+			jstring (*NewStringUTF)(JNIEnv*, const char*);
+			const char* (*GetStringUTFChars)(JNIEnv*, jstring, jboolean*);
+			jsize (*GetStringUTFLength)(JNIEnv*, jstring);
+			void (*ReleaseStringUTFChars)(JNIEnv*, jstring, const char*);
+			jsize (*GetByteArrayLength)(JNIEnv*, jbyteArray);
+			jbyte* (*GetByteArrayElements)(JNIEnv*, jbyteArray, jboolean*);
+			void (*ReleaseByteArrayElements)(JNIEnv*, jbyteArray, jbyte*, jint);
+			jbyteArray (*NewByteArray)(JNIEnv*, jsize);
+			void (*SetByteArrayRegion)(JNIEnv*, jbyteArray, jsize, jsize, const jbyte*);
+			jclass (*GetObjectClass)(JNIEnv*, jobject);
+			jfieldID (*GetFieldID)(JNIEnv*, jclass, const char*, const char*);
+			jboolean (*GetBooleanField)(JNIEnv*, jobject, jfieldID);
+			jbyte (*GetByteField)(JNIEnv*, jobject, jfieldID);
+			jchar (*GetCharField)(JNIEnv*, jobject, jfieldID);
+			jshort (*GetShortField)(JNIEnv*, jobject, jfieldID);
+			jint (*GetIntField)(JNIEnv*, jobject, jfieldID);
+			jlong (*GetLongField)(JNIEnv*, jobject, jfieldID);
+			jfloat (*GetFloatField)(JNIEnv*, jobject, jfieldID);
+			jdouble (*GetDoubleField)(JNIEnv*, jobject, jfieldID);
+			jobject (*GetObjectField)(JNIEnv*, jobject, jfieldID);
+			jmethodID (*GetMethodID)(JNIEnv*, jclass, const char*, const char*);
+			jmethodID (*GetStaticMethodID)(JNIEnv*, jclass, const char*, const char*);
+			jobject (*NewObject)(JNIEnv*, jclass, jmethodID, ...);
+			jobject (*CallObjectMethod)(JNIEnv*, jobject, jmethodID, ...);
+			jint (*CallIntMethod)(JNIEnv*, jobject, jmethodID, ...);
+			jobject (*CallStaticObjectMethod)(JNIEnv*, jclass, jmethodID, ...);
+		};
+		#endif
+		"""
+}
+
 fun FindLocalPkgDir() -> String {
 	if fs.Exists("./lin.toml") && fs.Exists("./src/android_bridge.lin") {
 		return "."
@@ -1608,6 +1683,103 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	t.Assert(srcBundle.jniC.Contains("GetMethodID(env, cls, \"<init>\", \"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\")"))
 	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
 	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
+}
+
+@Test
+fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
+	// Direct self-reference by value cannot be represented in C (`Node next;` is an incomplete type),
+	// so model validation must reject it instead of emitting uncompilable C typedefs/helpers.
+	let opts = Options{
+		packageName: "com.acme.recursive"
+		className: "RecursiveBridge"
+		libName: "recursive_core"
+	}
+	let selfSrc = """
+		@ReprC
+		pub struct Node {
+			pub value: I32
+			pub next: Node
+		}
+
+		@Export("lin_node")
+		pub fun EchoNode(n: Node) -> Node { n }
+		"""
+	let selfBundle = GenerateFromSource("src/recursive.lin", selfSrc, opts)
+	t.Assert(selfBundle.model.HasErrors(), "direct self-referential struct must be rejected")
+	var sawSelfDiag = false
+	for d in selfBundle.model.diagnostics {
+		if d.message.Contains("recursive by-value struct field") && d.message.Contains("Node.next") {
+			sawSelfDiag = true
+		}
+	}
+	t.Assert(sawSelfDiag, "expected recursive by-value diagnostic for Node.next")
+
+	// The release helper still guards direct self-reference defensively for programmatic models.
+	let selfC = selfBundle.jniC
+	t.Assert(selfC.Contains("struct Node {"))
+	t.Assert(selfC.Contains("static void lin_jni_release_Node"))
+	t.Assert(!selfC.Contains("lin_jni_release_Node(env, &val->next)"))
+
+	// Indirect by-value cycles (A -> B -> A) are rejected as well.
+	let mutualSrc = """
+		@ReprC
+		pub struct Alpha {
+			pub beta: Beta
+		}
+
+		@ReprC
+		pub struct Beta {
+			pub alpha: Alpha
+		}
+		"""
+	let mutualBundle = GenerateFromSource("src/mutual.lin", mutualSrc, opts)
+	t.Assert(mutualBundle.model.HasErrors(), "mutually recursive by-value structs must be rejected")
+	var sawMutualDiag = false
+	for d in mutualBundle.model.diagnostics {
+		if d.message.Contains("recursive by-value struct field") && d.message.Contains("Alpha.beta") {
+			sawMutualDiag = true
+		}
+	}
+	t.Assert(sawMutualDiag, "expected recursive by-value diagnostic for Alpha.beta")
+
+	// Pointer self-reference (`*PtrNode`) is safe: emitted as `void*`, with no recursive release call,
+	// and the generated JNI C must compile cleanly against a minimal jni.h stub.
+	let ptrSrc = """
+		@ReprC
+		pub struct PtrNode {
+			pub value: I32
+			pub next: *PtrNode
+		}
+
+		@Export("lin_ptr_node")
+		pub fun EchoPtr(n: PtrNode) -> PtrNode { n }
+		"""
+	let ptrBundle = GenerateFromSource("src/ptr_node.lin", ptrSrc, opts)
+	t.Assert(!ptrBundle.model.HasErrors(), "pointer self-reference must remain supported")
+	let pc = ptrBundle.jniC
+	t.Assert(pc.Contains("typedef struct PtrNode PtrNode;"))
+	t.Assert(pc.Contains("struct PtrNode {"))
+	t.Assert(pc.Contains("    void* next;"))
+	t.Assert(pc.Contains("static void lin_jni_release_PtrNode"))
+	t.Assert(!pc.Contains("lin_jni_release_PtrNode(env, &val->next)"))
+	t.Assert(!pc.Contains("lin_jni_unmarshal_PtrNode(env, jv, &out->next"))
+	t.Assert(!pc.Contains("lin_jni_marshal_PtrNode(env, &val->next)"))
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let jniPath = tmp + "/jni.h"
+	let cPath = tmp + "/recursive_core_jni.c"
+	let errPath = tmp + "/cc_err.txt"
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
+	t.Assert(fs.WriteText(cPath, pc).Ok() != .None)
+	let cc = FindCCompiler()
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
+	}
+	let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
+	let rc = os.RunCmd(cmd)
+	let errText = fs.ReadText(errPath).Ok() ?? ""
+	t.Assert(rc == 0, "generated JNI C for pointer self-reference must compile cleanly: " + errText)
 }
 
 @Bench

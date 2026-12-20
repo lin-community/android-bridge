@@ -10,7 +10,7 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 - **Typed `BridgeModel` Extraction**:
   - Reads Lin `@Export` functions, `@ReprC` structs/enums, `@Serialize` structs, and optional `@AndroidExport` / `@AndroidSkip` annotations from `std.gen.Snapshot`, semantic JSON snapshots, or direct Lin source.
   - Maps `I8`/`I16`/`I32`/`I64`, `U8`/`U16`/`U32`/`U64`, `ISize`/`USize`, `F32`/`F64`, `Bool`, `String`, `List[U8]` (`ByteArray`), `Unit`, raw pointers, `@ReprC` structs/enums, and `@Serialize` structs.
-  - Emits source-mapped `std.gen` diagnostics for unsupported types, generic exports, algebraic enum payloads, and symbol collisions.
+  - Emits source-mapped `std.gen` diagnostics for unsupported types, generic exports, algebraic enum payloads, symbol collisions, and recursive by-value struct fields (use a raw pointer such as `*Node` for self-references).
 - **C JNI Glue (`<lib>_jni.c`)**:
   - Specification-compliant JNI name mangling (`_` -> `_1`, `.` -> `_`, `;` -> `_2`, `[` -> `_3`).
   - Safe `jstring` UTF-8 marshaling (`GetStringUTFChars` / `ReleaseStringUTFChars`) and `jbyteArray` pinning/release (`GetByteArrayElements` / `ReleaseByteArrayElements(..., JNI_ABORT)`).
@@ -25,7 +25,7 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 
 ```toml
 [dependencies]
-"lin-community/android-bridge" = "0.1.0"
+"lin-community/android-bridge" = "0.1.1"
 ```
 
 ```bash
@@ -43,7 +43,7 @@ version = "0.1.0"
 entry = "src"
 
 [dependencies]
-"lin-community/android-bridge" = "0.1.0"
+"lin-community/android-bridge" = "0.1.1"
 
 [[generators]]
 name = "android_jni"

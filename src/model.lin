@@ -498,6 +498,54 @@ fun RegisterAlias(modAlias: String, origName: String, targetName: String, aliasM
 	aliasMap.Set(origName, targetName)
 }
 
+fun FindBridgeStruct(structs: List[BridgeStruct], name: String) -> ?BridgeStruct {
+	for st in structs {
+		if st.kotlinName == name || st.name == name { return .Some(st) }
+	}
+	.None
+}
+
+fun ResolveStructRefName(structs: List[BridgeStruct], name: String) -> String {
+	match FindBridgeStruct(structs, name) {
+		.Some(st) => st.kotlinName
+		.None => name
+	}
+}
+
+/// Returns `true` when `startName` can reach `targetName` through by-value struct fields.
+/// C cannot represent a struct that contains itself by value (directly or through a cycle),
+/// so these fields must be rejected instead of emitting uncompilable C typedefs and helpers.
+fun StructValueReaches(structs: List[BridgeStruct], startName: String, targetName: String) -> Bool {
+	let visited: Set[String] = []
+	var queue: List[String] = [startName]
+	var qi = 0
+	for qi < queue.Len() {
+		let cur = queue[qi]
+		if cur == targetName { return true }
+		if !visited.Has(cur) {
+			visited.Add(cur)
+			match FindBridgeStruct(structs, cur) {
+				.Some(cs) => {
+					for fld in cs.fields {
+						match fld.typ {
+							.Struct(refRaw) => {
+								let refName = ResolveStructRefName(structs, refRaw)
+								if !visited.Has(refName) {
+									queue.Push(refName)
+								}
+							}
+							_ => {}
+						}
+					}
+				}
+				.None => {}
+			}
+		}
+		qi += 1
+	}
+	false
+}
+
 /// Validates a `BridgeModel` against `opts`, appending source-mapped error diagnostics.
 pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	if !IsValidPackageName(opts.packageName) {
@@ -556,6 +604,17 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 						line: if fld.line > 0 { fld.line } else { st.line }
 						message: "unsupported Android bridge field type \"" + raw + "\" in struct \"" + st.name + "." + fld.name + "\""
 					})
+				}
+				.Struct(refRaw) => {
+					let depName = ResolveStructRefName(model.structs, refRaw)
+					if StructValueReaches(model.structs, depName, st.kotlinName) {
+						model.diagnostics.Push(gen.GenDiagnostic{
+							severity: "error"
+							file: st.file
+							line: if fld.line > 0 { fld.line } else { st.line }
+							message: "recursive by-value struct field \"" + st.name + "." + fld.name + "\" (type \"" + refRaw + "\") cannot be represented in C; use a raw pointer \"*" + refRaw + "\" instead"
+						})
+					}
 				}
 				_ => {}
 			}
