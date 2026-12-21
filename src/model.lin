@@ -512,6 +512,29 @@ fun ResolveStructRefName(structs: List[BridgeStruct], name: String) -> String {
 	}
 }
 
+fun IsKnownReprCStruct(structs: List[BridgeStruct], name: String) -> Bool {
+	for st in structs {
+		if (st.name == name || st.kotlinName == name) && st.isReprC { return true }
+	}
+	false
+}
+
+fun IsKnownReprCEnum(enums: List[BridgeEnum], name: String) -> Bool {
+	for en in enums {
+		if (en.name == name || en.kotlinName == name) && en.isReprC { return true }
+	}
+	false
+}
+
+fun IsFfiSafeReprCFieldType(bt: BridgeType, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> Bool {
+	match bt {
+		.Bool | .I8 | .I16 | .I32 | .I64 | .U8 | .U16 | .U32 | .U64 | .ISize | .USize | .F32 | .F64 | .RawPtr(_) => true
+		.Struct(name) => IsKnownReprCStruct(structs, name)
+		.Enum(name) => IsKnownReprCEnum(enums, name)
+		_ => false
+	}
+}
+
 /// Returns `true` when `startName` can reach `targetName` through by-value struct fields.
 /// C cannot represent a struct that contains itself by value (directly or through a cycle),
 /// so these fields must be rejected instead of emitting uncompilable C typedefs and helpers.
@@ -606,17 +629,35 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 					})
 				}
 				.Struct(refRaw) => {
-					let depName = ResolveStructRefName(model.structs, refRaw)
-					if StructValueReaches(model.structs, depName, st.kotlinName) {
+					if st.isReprC && !IsKnownReprCStruct(model.structs, refRaw) {
 						model.diagnostics.Push(gen.GenDiagnostic{
 							severity: "error"
 							file: st.file
 							line: if fld.line > 0 { fld.line } else { st.line }
-							message: "recursive by-value struct field \"" + st.name + "." + fld.name + "\" (type \"" + refRaw + "\") cannot be represented in C; use a raw pointer \"*" + refRaw + "\" instead"
+							message: "SEM042: @ReprC struct \"" + st.name + "\" field \"" + fld.name + "\" type \"" + fld.rawType + "\" is not FFI-safe (nested struct must also be @ReprC)"
+						})
+					} else {
+						let depName = ResolveStructRefName(model.structs, refRaw)
+						if StructValueReaches(model.structs, depName, st.kotlinName) {
+							model.diagnostics.Push(gen.GenDiagnostic{
+								severity: "error"
+								file: st.file
+								line: if fld.line > 0 { fld.line } else { st.line }
+								message: "recursive by-value struct field \"" + st.name + "." + fld.name + "\" (type \"" + refRaw + "\") cannot be represented in C; use a raw pointer \"*" + refRaw + "\" instead"
+							})
+						}
+					}
+				}
+				_ => {
+					if st.isReprC && !IsFfiSafeReprCFieldType(fld.typ, model.structs, model.enums) {
+						model.diagnostics.Push(gen.GenDiagnostic{
+							severity: "error"
+							file: st.file
+							line: if fld.line > 0 { fld.line } else { st.line }
+							message: "SEM042: @ReprC struct \"" + st.name + "\" field \"" + fld.name + "\" type \"" + fld.rawType + "\" is not FFI-safe (use primitives, raw pointers, or @ReprC structs/enums; use @Serialize for String/List[U8] models)"
 						})
 					}
 				}
-				_ => {}
 			}
 		}
 	}

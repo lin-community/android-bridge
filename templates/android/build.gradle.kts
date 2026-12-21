@@ -35,7 +35,7 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
-            kotlin.srcDirs("src/main/kotlin", "generated/kotlin")
+            kotlin.srcDirs("src/main/kotlin", "generated", "generated/kotlin")
         }
     }
 

@@ -10,22 +10,24 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 - **Typed `BridgeModel` Extraction**:
   - Reads Lin `@Export` functions, `@ReprC` structs/enums, `@Serialize` structs, and optional `@AndroidExport` / `@AndroidSkip` annotations from `std.gen.Snapshot`, semantic JSON snapshots, or direct Lin source.
   - Maps `I8`/`I16`/`I32`/`I64`, `U8`/`U16`/`U32`/`U64`, `ISize`/`USize`, `F32`/`F64`, `Bool`, `String`, `List[U8]` (`ByteArray`), `Unit`, raw pointers, `@ReprC` structs/enums, and `@Serialize` structs.
-  - Emits source-mapped `std.gen` diagnostics for unsupported types, generic exports, algebraic enum payloads, symbol collisions, and recursive by-value struct fields (use a raw pointer such as `*Node` for self-references).
+  - Emits source-mapped `std.gen` diagnostics for unsupported types, non-FFI-safe `@ReprC` struct fields (`SEM042`: `String`, `List[U8]`, or non-`@ReprC` structs/enums inside `@ReprC` structs), generic exports, algebraic enum payloads, symbol collisions, and recursive by-value struct fields (use a raw pointer such as `*Node` for self-references).
 - **C JNI Glue (`<lib>_jni.c`)**:
   - Specification-compliant JNI name mangling (`_` -> `_1`, `.` -> `_`, `;` -> `_2`, `[` -> `_3`).
   - Safe `jstring` UTF-8 marshaling (`GetStringUTFChars` / `ReleaseStringUTFChars`) and `jbyteArray` pinning/release (`GetByteArrayElements` / `ReleaseByteArrayElements(..., JNI_ABORT)`).
-  - `@ReprC` struct field unmarshaling (`GetFieldID`) and Kotlin object construction (`NewObject`), `JNIEnv*` exception helpers (`RuntimeException` / `IllegalArgumentException`), and `JNI_OnLoad`.
+  - Deterministic topological `@ReprC` C struct typedefs, `@ReprC` struct field unmarshaling (`GetFieldID`) and Kotlin object construction (`NewObject`), `JNIEnv*` exception helpers (`RuntimeException` / `IllegalArgumentException`), and `JNI_OnLoad`.
 - **Idiomatic Kotlin Wrapper (`<Class>.kt`)**:
   - `object` (default, with `@JvmStatic external fun`) or `class` (with `companion object`) loading `System.loadLibrary("<lib>")`.
   - Kotlin `data class` (with `contentEquals`/`contentHashCode` for `ByteArray` fields), `enum class` with `fromRaw(Int)`, Kotlin keyword backtick escaping, and safe typed wrapper methods.
 - **Android 15+ 16KB Page-Aligned Starter Template (`templates/android/`)**:
   - `build.gradle.kts`, `CMakeLists.txt`, and `build-android.sh` targeting `aarch64-android` (`arm64-v8a`, 16KB `p_align = 0x4000`) and `x86_64-android` (`x86_64`).
 
+> **FFI-safe `@ReprC` struct fields**: Matching Lin's `SEM042` rules, `@ReprC` structs must only contain FFI-safe fields (primitives, raw pointers, nested `@ReprC` structs, and `@ReprC` integer enums). Use `@Serialize` structs for Kotlin data classes containing `String` or `List[U8]` (`ByteArray`), or pass `String` / `List[U8]` directly as top-level function parameters/returns.
+
 ## Installation
 
 ```toml
 [dependencies]
-"lin-community/android-bridge" = "0.1.1"
+"lin-community/android-bridge" = "0.1.3"
 ```
 
 ```bash
@@ -43,7 +45,7 @@ version = "0.1.0"
 entry = "src"
 
 [dependencies]
-"lin-community/android-bridge" = "0.1.1"
+"lin-community/android-bridge" = "0.1.3"
 
 [[generators]]
 name = "android_jni"

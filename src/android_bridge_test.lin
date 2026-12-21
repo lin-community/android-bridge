@@ -883,7 +883,7 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 	// AB-1a: isLet=true emits `val`, isLet=false emits `var`
 	// AB-1b: Empty enum class emits `;` before `companion object`
-	// AB-1c: Non-@ReprC struct field JNI signature matches Kotlin class descriptor `Lpkg/Name;`, not `[B`
+	// AB-1c: Nested @ReprC struct field JNI signature matches Kotlin class descriptor `Lpkg/Name;`, not `[B`
 	let emptyEnum = gen.EnumInfo{
 		name: "EmptyFlag"
 		modAlias: ""
@@ -895,13 +895,13 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		baseType: "I32"
 		variants: []
 	}
-	let innerSer = gen.StructInfo{
-		name: "Payload"
+	let innerHeader = gen.StructInfo{
+		name: "Header"
 		modAlias: ""
 		file: "src/p0.lin"
 		line: 5
 		vis: "pub"
-		attrs: [MakeAttr("Serialize", [])]
+		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
 			name: "immutableId"
@@ -930,10 +930,10 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-			name: "payload"
+			name: "header"
 			line: 13
-			typ: "Payload"
-			resolvedType: "Payload"
+			typ: "Header"
+			resolvedType: "Header"
 			vis: "pub"
 			isLet: true
 			attrs: []
@@ -964,7 +964,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		schemaVersion: 1
 		projectDir: "p0_test"
 		modules: []
-		structs: [innerSer, outerReprC]
+		structs: [innerHeader, outerReprC]
 		enums: [emptyEnum]
 		functions: [fnSend]
 	}
@@ -986,16 +986,16 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 
 		    companion object {
 		"""))
-	// AB-1c: Kotlin field is `val payload: Payload` and JNI GetFieldID uses `Lcom/acme/net/Payload;` (not `[B`)
-	t.Assert(bundle.kotlin.Contains("    val payload: Payload\n"))
-	t.Assert(bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"Lcom/acme/net/Payload;\")"))
-	t.Assert(!bundle.jniC.Contains("GetFieldID(env, cls, \"payload\", \"[B\")"))
+	// AB-1c: Kotlin field is `val header: Header` and JNI GetFieldID uses `Lcom/acme/net/Header;` (not `[B`)
+	t.Assert(bundle.kotlin.Contains("    val header: Header\n"))
+	t.Assert(bundle.jniC.Contains("GetFieldID(env, cls, \"header\", \"Lcom/acme/net/Header;\")"))
+	t.Assert(!bundle.jniC.Contains("GetFieldID(env, cls, \"header\", \"[B\")"))
 }
 
 @Test
 fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Test) {
-	// AB-1 P0 regression: ReprC structs containing enum fields, nested ReprC structs, and
-	// non-ReprC @Serialize structs must generate matching JNI getters/constructor args and C types.
+	// Nested @ReprC structs, @ReprC enum fields, primitives, and raw pointers in @ReprC structs
+	// alongside @Serialize structs (with String/List[U8]) and top-level String/Bytes functions.
 	let statusEnum = gen.EnumInfo{
 		name: "Status"
 		modAlias: ""
@@ -1033,13 +1033,13 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			attrs: []
 		}]
 	}
-	let payload = gen.StructInfo{
-		name: "Payload"
+	let header = gen.StructInfo{
+		name: "Header"
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 10
 		vis: "pub"
-		attrs: [MakeAttr("Serialize", [])]
+		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
 			name: "id"
@@ -1050,8 +1050,42 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
-			name: "body"
+			name: "flags"
 			line: 12
+			typ: "U32"
+			resolvedType: "U32"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}]
+	}
+	let payload = gen.StructInfo{
+		name: "Payload"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 14
+		vis: "pub"
+		attrs: [MakeAttr("Serialize", [])]
+		typeParams: []
+		fields: [gen.FieldInfo{
+			name: "id"
+			line: 15
+			typ: "I64"
+			resolvedType: "I64"
+			vis: "pub"
+			isLet: true
+			attrs: []
+		}, gen.FieldInfo{
+			name: "label"
+			line: 16
+			typ: "String"
+			resolvedType: "String"
+			vis: "pub"
+			isLet: false
+			attrs: []
+		}, gen.FieldInfo{
+			name: "body"
+			line: 17
 			typ: "List[U8]"
 			resolvedType: "List[U8]"
 			vis: "pub"
@@ -1063,21 +1097,21 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		name: "Envelope"
 		modAlias: ""
 		file: "src/nested.lin"
-		line: 15
+		line: 20
 		vis: "pub"
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
-			name: "payload"
-			line: 16
-			typ: "Payload"
-			resolvedType: "Payload"
+			name: "header"
+			line: 21
+			typ: "Header"
+			resolvedType: "Header"
 			vis: "pub"
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
 			name: "status"
-			line: 17
+			line: 22
 			typ: "Status"
 			resolvedType: "Status"
 			vis: "pub"
@@ -1085,31 +1119,15 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			attrs: []
 		}, gen.FieldInfo{
 			name: "inner"
-			line: 18
+			line: 23
 			typ: "Vec2"
 			resolvedType: "Vec2"
 			vis: "pub"
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
-			name: "label"
-			line: 19
-			typ: "String"
-			resolvedType: "String"
-			vis: "pub"
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
-			name: "data"
-			line: 20
-			typ: "List[U8]"
-			resolvedType: "List[U8]"
-			vis: "pub"
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
 			name: "flag"
-			line: 21
+			line: 24
 			typ: "Bool"
 			resolvedType: "Bool"
 			vis: "pub"
@@ -1117,7 +1135,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			attrs: []
 		}, gen.FieldInfo{
 			name: "raw"
-			line: 22
+			line: 25
 			typ: "*U8"
 			resolvedType: "*U8"
 			vis: "pub"
@@ -1174,13 +1192,34 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		retType: "Status"
 		resolvedRetType: "Status"
 	}
+	let fnSendPayload = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SendPayload"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 50
+		vis: "pub"
+		attrs: [MakeAttr("Export", [MakePosArg("lin_send_payload")])]
+		typeParams: []
+		params: [gen.ParamInfo{
+			name: "p"
+			typ: "Payload"
+			resolvedType: "Payload"
+			isVar: false
+			isSelf: false
+			isVariadic: false
+		}]
+		retType: "Payload"
+		resolvedRetType: "Payload"
+	}
 	let snap = gen.Snapshot{
 		schemaVersion: 1
 		projectDir: "nested_android"
 		modules: []
-		structs: [vec2, payload, envelope]
+		structs: [vec2, header, payload, envelope]
 		enums: [statusEnum]
-		functions: [fnSend, fnEcho]
+		functions: [fnSend, fnEcho, fnSendPayload]
 	}
 	let opts = Options{
 		packageName: "com.acme.nested"
@@ -1191,130 +1230,66 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 	t.Assert(!bundle.model.HasErrors())
 	let c = bundle.jniC
 
-	// Typedefs exist for both ReprC and non-ReprC nested structs; nested fields use struct types.
-	t.Assert(c.Contains("typedef struct Payload Payload;"))
+	// C typedefs are emitted only for @ReprC structs (not @Serialize Payload).
+	t.Assert(c.Contains("typedef struct Header Header;"))
 	t.Assert(c.Contains("typedef struct Envelope Envelope;"))
+	t.Assert(c.Contains("typedef struct Vec2 Vec2;"))
+	t.Assert(!c.Contains("typedef struct Payload Payload;"))
 	t.Assert(c.Contains("struct Envelope {"))
-	t.Assert(c.Contains("    Payload payload;"))
+	t.Assert(c.Contains("    Header header;"))
 	t.Assert(c.Contains("    Status status;"))
 	t.Assert(c.Contains("    Vec2 inner;"))
 
-	// String/Bytes fields must not leak local refs: they own a JNI global ref released after the call.
-	t.Assert(c.Contains("out->label = (void*)(*env)->NewGlobalRef(env, jv);"))
-	t.Assert(c.Contains("out->data = (void*)(*env)->NewGlobalRef(env, jv);"))
-	t.Assert(!c.Contains("(void*)(*env)->GetObjectField"))
-	t.Assert(c.Contains("static void lin_jni_release_Envelope("))
-	t.Assert(c.Contains("lin_jni_release_Payload(env, &val->payload);"))
-	t.Assert(c.Contains("lin_jni_release_Envelope(env, &c_envelope);"))
-	t.Assert(c.Contains("(*env)->DeleteGlobalRef(env, (jobject)val->label)"))
-	t.Assert(c.Contains("(*env)->DeleteGlobalRef(env, (jobject)val->data)"))
+	// No broken NewGlobalRef / DeleteGlobalRef / (jstring) cast patterns anywhere in generated C.
+	t.Assert(!c.Contains("NewGlobalRef"))
+	t.Assert(!c.Contains("DeleteGlobalRef"))
+	t.Assert(!c.Contains("lin_jni_release_"))
+	t.Assert(!c.Contains("(jstring)(val->"))
+	t.Assert(!c.Contains("(jbyteArray)(val->"))
 
-	// Enum fields use object signatures with rawValue conversion (not GetIntField on an object field).
+	// Enum fields use object signatures with rawValue conversion and internal class name in FindClass.
 	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/nested/Status;\")"))
 	t.Assert(c.Contains("GetObjectField(env, obj, fid_status)"))
 	t.Assert(c.Contains("lin_jni_enum_get_raw_Status"))
 	t.Assert(c.Contains("lin_jni_enum_to_obj_Status"))
+	t.Assert(c.Contains("FindClass(env, \"com/acme/nested/Status\")"))
+	t.Assert(!c.Contains("FindClass(env, \"Lcom/acme/nested/Status;\")"))
+	t.Assert(c.Contains("GetStaticMethodID(env, cls, \"fromRaw\", \"(I)Lcom/acme/nested/Status;\")"))
 	t.Assert(c.Contains("lin_jni_enum_to_obj_Status(env, val->status)"))
 	t.Assert(!c.Contains("GetIntField(env, obj, fid_status)"))
 
-	// Nested struct fields recursively unmarshal/marshal both non-ReprC and ReprC structs.
-	t.Assert(c.Contains("lin_jni_unmarshal_Payload(env, jv, &out->payload)"))
-	t.Assert(c.Contains("lin_jni_marshal_Payload(env, &val->payload)"))
+	// Nested @ReprC struct fields recursively unmarshal/marshal with local-ref cleanup.
+	t.Assert(c.Contains("lin_jni_unmarshal_Header(env, jv, &out->header)"))
+	t.Assert(c.Contains("lin_jni_marshal_Header(env, &val->header)"))
 	t.Assert(c.Contains("jobject arg"))
 	t.Assert(c.Contains("(*env)->DeleteLocalRef(env, arg"))
 	t.Assert(c.Contains("lin_jni_unmarshal_Vec2(env, jv, &out->inner)"))
 	t.Assert(c.Contains("lin_jni_marshal_Vec2(env, &val->inner)"))
-	t.Assert(c.Contains("static bool lin_jni_unmarshal_Payload("))
-	t.Assert(c.Contains("static jobject lin_jni_marshal_Payload("))
+	t.Assert(c.Contains("static bool lin_jni_unmarshal_Header("))
+	t.Assert(c.Contains("static jobject lin_jni_marshal_Header("))
+
+	// @Serialize Payload is still emitted as a Kotlin data class and bridged as ByteArray.
+	t.Assert(bundle.kotlin.Contains("data class Payload("))
+	t.Assert(bundle.kotlin.Contains("body.contentEquals(other.body)"))
+	t.Assert(bundle.kotlin.Contains("fun sendPayload(p: ByteArray): ByteArray"))
+	t.Assert(c.Contains("extern const uint8_t* lin_send_payload(const uint8_t* p_ptr, int64_t p_len, int64_t* out_len);"))
 
 	// Kotlin enum exposes @JvmStatic fromRaw so JNI can construct enum objects.
 	t.Assert(bundle.kotlin.Contains("@JvmStatic"))
 
-	// Actually compile the generated C (syntax-only) against a minimal jni.h stub.
-	let jniStub = """
-		#ifndef LIN_TEST_JNI_H
-		#define LIN_TEST_JNI_H
-		#include <stddef.h>
-		#include <stdint.h>
-		#define JNIEXPORT
-		#define JNICALL
-		#define JNI_VERSION_1_6 0x00010006
-		#define JNI_OK 0
-		#define JNI_ERR (-1)
-		#define JNI_TRUE 1
-		#define JNI_FALSE 0
-		#define JNI_ABORT 2
-		typedef uint8_t jboolean;
-		typedef int8_t jbyte;
-		typedef uint16_t jchar;
-		typedef int16_t jshort;
-		typedef int32_t jint;
-		typedef int64_t jlong;
-		typedef float jfloat;
-		typedef double jdouble;
-		typedef jint jsize;
-		struct _jobject;
-		typedef struct _jobject* jobject;
-		typedef jobject jclass;
-		typedef jobject jstring;
-		typedef jobject jarray;
-		typedef jarray jbyteArray;
-		struct _jmethodID;
-		typedef struct _jmethodID* jmethodID;
-		struct _jfieldID;
-		typedef struct _jfieldID* jfieldID;
-		struct JNINativeInterface_;
-		typedef const struct JNINativeInterface_* JNIEnv;
-		typedef const struct JNINativeInterface_* JavaVM;
-		struct JNINativeInterface_ {
-			jint (*GetEnv)(JavaVM*, void**, jint);
-			jboolean (*ExceptionCheck)(JNIEnv*);
-			jint (*ThrowNew)(JNIEnv*, jclass, const char*);
-			jclass (*FindClass)(JNIEnv*, const char*);
-			void (*DeleteLocalRef)(JNIEnv*, jobject);
-			jobject (*NewGlobalRef)(JNIEnv*, jobject);
-			void (*DeleteGlobalRef)(JNIEnv*, jobject);
-			jstring (*NewStringUTF)(JNIEnv*, const char*);
-			const char* (*GetStringUTFChars)(JNIEnv*, jstring, jboolean*);
-			jsize (*GetStringUTFLength)(JNIEnv*, jstring);
-			void (*ReleaseStringUTFChars)(JNIEnv*, jstring, const char*);
-			jsize (*GetByteArrayLength)(JNIEnv*, jbyteArray);
-			jbyte* (*GetByteArrayElements)(JNIEnv*, jbyteArray, jboolean*);
-			void (*ReleaseByteArrayElements)(JNIEnv*, jbyteArray, jbyte*, jint);
-			jbyteArray (*NewByteArray)(JNIEnv*, jsize);
-			void (*SetByteArrayRegion)(JNIEnv*, jbyteArray, jsize, jsize, const jbyte*);
-			jclass (*GetObjectClass)(JNIEnv*, jobject);
-			jfieldID (*GetFieldID)(JNIEnv*, jclass, const char*, const char*);
-			jboolean (*GetBooleanField)(JNIEnv*, jobject, jfieldID);
-			jbyte (*GetByteField)(JNIEnv*, jobject, jfieldID);
-			jchar (*GetCharField)(JNIEnv*, jobject, jfieldID);
-			jshort (*GetShortField)(JNIEnv*, jobject, jfieldID);
-			jint (*GetIntField)(JNIEnv*, jobject, jfieldID);
-			jlong (*GetLongField)(JNIEnv*, jobject, jfieldID);
-			jfloat (*GetFloatField)(JNIEnv*, jobject, jfieldID);
-			jdouble (*GetDoubleField)(JNIEnv*, jobject, jfieldID);
-			jobject (*GetObjectField)(JNIEnv*, jobject, jfieldID);
-			jmethodID (*GetMethodID)(JNIEnv*, jclass, const char*, const char*);
-			jmethodID (*GetStaticMethodID)(JNIEnv*, jclass, const char*, const char*);
-			jobject (*NewObject)(JNIEnv*, jclass, jmethodID, ...);
-			jobject (*CallObjectMethod)(JNIEnv*, jobject, jmethodID, ...);
-			jint (*CallIntMethod)(JNIEnv*, jobject, jmethodID, ...);
-			jobject (*CallStaticObjectMethod)(JNIEnv*, jclass, jmethodID, ...);
-		};
-		#endif
-		"""
+	// Actually compile the generated C (syntax-only, strict warnings) against a minimal jni.h stub.
 	let tmp = t.TempDir().Replace("\\", "/")
 	let jniPath = tmp + "/jni.h"
 	let cPath = tmp + "/nested_core_jni.c"
 	let errPath = tmp + "/cc_err.txt"
-	t.Assert(fs.WriteText(jniPath, jniStub).Ok() != .None)
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
 	t.Assert(fs.WriteText(cPath, c).Ok() != .None)
 	let cc = FindCCompiler()
 	if cc.Len() == 0 {
 		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
 		return
 	}
-	let cmd = QuoteShellArg(cc) + " -std=c11 -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
+	let cmd = QuoteShellArg(cc) + " -std=c11 -Wall -Wextra -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
 	let rc = RunShellCmd(cmd)
 	let errText = fs.ReadText(errPath).Ok() ?? ""
 	t.Assert(rc == 0, "generated JNI C must compile cleanly: " + errText)
@@ -1722,11 +1697,9 @@ fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
 	}
 	t.Assert(sawSelfDiag, "expected recursive by-value diagnostic for Node.next")
 
-	// The release helper still guards direct self-reference defensively for programmatic models.
 	let selfC = selfBundle.jniC
 	t.Assert(selfC.Contains("struct Node {"))
-	t.Assert(selfC.Contains("static void lin_jni_release_Node"))
-	t.Assert(!selfC.Contains("lin_jni_release_Node(env, &val->next)"))
+	t.Assert(!selfC.Contains("lin_jni_release_Node"))
 
 	// Indirect by-value cycles (A -> B -> A) are rejected as well.
 	let mutualSrc = """
@@ -1768,8 +1741,8 @@ fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
 	t.Assert(pc.Contains("typedef struct PtrNode PtrNode;"))
 	t.Assert(pc.Contains("struct PtrNode {"))
 	t.Assert(pc.Contains("    void* next;"))
-	t.Assert(pc.Contains("static void lin_jni_release_PtrNode"))
-	t.Assert(!pc.Contains("lin_jni_release_PtrNode(env, &val->next)"))
+	t.Assert(!pc.Contains("lin_jni_release_PtrNode"))
+	t.Assert(!pc.Contains("NewGlobalRef"))
 	t.Assert(!pc.Contains("lin_jni_unmarshal_PtrNode(env, jv, &out->next"))
 	t.Assert(!pc.Contains("lin_jni_marshal_PtrNode(env, &val->next)"))
 
@@ -1788,6 +1761,242 @@ fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
 	let rc = RunShellCmd(cmd)
 	let errText = fs.ReadText(errPath).Ok() ?? ""
 	t.Assert(rc == 0, "generated JNI C for pointer self-reference must compile cleanly: " + errText)
+}
+
+@Test
+fun TestEnumFindClassUsesInternalNameNotDescriptor(t: ^testing.Test) {
+	// P0 regression: JNI FindClass requires slash-separated internal class name ("com/pkg/Mode" or "Mode"),
+	// NOT a field descriptor ("Lcom/pkg/Mode;"), while GetStaticMethodID keeps "(I)Lcom/pkg/Mode;".
+	let src = """
+		@ReprC
+		pub enum(I32) Mode {
+			Idle = 0
+			Active = 1
+		}
+
+		@ReprC
+		pub struct State {
+			pub mode: Mode
+		}
+
+		@Export("lin_eval_state")
+		pub fun EvalState(s: State) -> State { s }
+		"""
+
+	// 1. Packaged Kotlin class
+	let pkgBundle = GenerateFromSource("src/enum_find.lin", src, Options{
+		packageName: "com.acme.app"
+		className: "AppBridge"
+		libName: "app_core"
+	})
+	t.Assert(!pkgBundle.model.HasErrors())
+	let pc = pkgBundle.jniC
+	t.Assert(pc.Contains("(*env)->FindClass(env, \"com/acme/app/Mode\")"))
+	t.Assert(!pc.Contains("(*env)->FindClass(env, \"Lcom/acme/app/Mode;\")"))
+	t.Assert(!pc.Contains("FindClass(env, \"L"))
+	t.Assert(pc.Contains("(*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)Lcom/acme/app/Mode;\")"))
+	t.Assert(pc.Contains("(*env)->FindClass(env, \"com/acme/app/State\")"))
+
+	// 2. Default (empty) package
+	let defBundle = GenerateFromSource("src/enum_find_def.lin", src, Options{ packageName: ""; className: "AppBridge"; libName: "app_core" })
+	t.Assert(!defBundle.model.HasErrors())
+	let dc = defBundle.jniC
+	t.Assert(dc.Contains("(*env)->FindClass(env, \"Mode\")"))
+	t.Assert(!dc.Contains("(*env)->FindClass(env, \"LMode;\")"))
+	t.Assert(!dc.Contains("FindClass(env, \"L"))
+	t.Assert(dc.Contains("(*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)LMode;\")"))
+	t.Assert(dc.Contains("(*env)->FindClass(env, \"State\")"))
+}
+
+@Test
+fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) {
+	// P0 regression: Lin SEM042 forbids String, List[U8], and non-@ReprC structs/enums inside @ReprC structs.
+	// android-bridge must reject them with clear diagnostics instead of emitting broken NewGlobalRef / (jstring) casts.
+	let badReprCSrc = """
+		@Serialize
+		pub struct SerInner {
+			pub note: String
+		}
+
+		@AndroidExport
+		pub enum(I32) PlainEnum {
+			One = 0
+		}
+
+		@ReprC
+		pub struct BadStruct {
+			pub label: String
+			pub data: List[U8]
+			pub nested: SerInner
+			pub kind: PlainEnum
+		}
+
+		@Export("lin_bad_struct")
+		pub fun BadFn(s: BadStruct) -> BadStruct { s }
+		"""
+	let badBundle = GenerateFromSource("src/bad_reprc.lin", badReprCSrc, Options.Default())
+	t.Assert(badBundle.model.HasErrors(), "non-FFI-safe @ReprC fields must produce error diagnostics")
+	var sawStr = false
+	var sawBytes = false
+	var sawNested = false
+	var sawEnum = false
+	for d in badBundle.model.diagnostics {
+		if d.message.Contains("SEM042") && d.message.Contains("label") && d.message.Contains("String") {
+			sawStr = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("data") && d.message.Contains("List[U8]") {
+			sawBytes = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("nested") && d.message.Contains("SerInner") {
+			sawNested = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("kind") && d.message.Contains("PlainEnum") {
+			sawEnum = true
+		}
+	}
+	t.Assert(sawStr, "expected SEM042 diagnostic for @ReprC String field")
+	t.Assert(sawBytes, "expected SEM042 diagnostic for @ReprC List[U8] field")
+	t.Assert(sawNested, "expected SEM042 diagnostic for @ReprC nested @Serialize struct field")
+	t.Assert(sawEnum, "expected SEM042 diagnostic for @ReprC non-@ReprC enum field")
+
+	// Even in raw generated C, never emit broken NewGlobalRef or (jstring)/(jbyteArray) pointer casts.
+	t.Assert(!badBundle.jniC.Contains("NewGlobalRef"))
+	t.Assert(!badBundle.jniC.Contains("DeleteGlobalRef"))
+	t.Assert(!badBundle.jniC.Contains("(jstring)(val->"))
+	t.Assert(!badBundle.jniC.Contains("(jbyteArray)(val->"))
+
+	// BuildGenOutput must block file emission when SEM042 diagnostics are present.
+	let badSnap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "bad_reprc"
+		modules: []
+		structs: [gen.StructInfo{
+			name: "BadStr"
+			modAlias: ""
+			file: "src/bad_reprc.lin"
+			line: 2
+			vis: "pub"
+			attrs: [MakeAttr("ReprC", [])]
+			typeParams: []
+			fields: [gen.FieldInfo{
+				name: "text"
+				line: 3
+				typ: "String"
+				resolvedType: "String"
+				vis: "pub"
+				isLet: false
+				attrs: []
+			}]
+		}]
+		enums: []
+		functions: []
+	}
+	let errOut = BuildGenOutput(badSnap, Options.Default())
+	t.Equal(errOut.files.Len(), 0, "BuildGenOutput must not emit files when @ReprC has SEM042 errors")
+	t.Assert(errOut.diagnostics.Len() >= 1)
+
+	// @Serialize structs with String/List[U8] AND top-level @Export functions with String/List[U8]/@Serialize remain supported.
+	let goodSrc = """
+		@Serialize
+		pub struct Message {
+			pub title: String
+			pub body: List[U8]
+		}
+
+		@Export("lin_echo_str")
+		pub fun EchoStr(s: String) -> String { s }
+
+		@Export("lin_echo_bytes")
+		pub fun EchoBytes(b: List[U8]) -> List[U8] { b }
+
+		@Export("lin_echo_msg")
+		pub fun EchoMsg(m: Message) -> Message { m }
+		"""
+	let goodBundle = GenerateFromSource("src/good_ser.lin", goodSrc, Options{
+		packageName: "com.acme.msg"
+		className: "MsgBridge"
+		libName: "msg_core"
+	})
+	t.Assert(!goodBundle.model.HasErrors(), "@Serialize String/List[U8] and top-level String/Bytes functions must remain valid")
+	t.Assert(goodBundle.kotlin.Contains("data class Message("))
+	t.Assert(goodBundle.kotlin.Contains("var title: String,"))
+	t.Assert(goodBundle.kotlin.Contains("var body: ByteArray"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->GetStringUTFChars(env, s, NULL)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->NewStringUTF(env, c_res)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->GetByteArrayElements(env, b, NULL)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->NewByteArray(env, (jsize)out_len)"))
+	t.Assert(!goodBundle.jniC.Contains("typedef struct Message Message;"))
+	t.Assert(!goodBundle.jniC.Contains("NewGlobalRef"))
+}
+
+@Test
+fun TestNestedReprCTopologicalOrderAlphaBeforeZetaCompiles(t: ^testing.Test) {
+	// P0 regression: Outer struct `Alpha` sorts alphabetically before its nested dependencies `Middle` and `Zeta`.
+	// Generated C must emit `struct Zeta` -> `struct Middle` -> `struct Alpha` so host C compilation succeeds.
+	let src = """
+		@ReprC
+		pub enum(I32) Mode {
+			Idle = 0
+			Active = 1
+		}
+
+		@ReprC
+		pub struct Alpha {
+			pub zeta: Zeta
+			pub mid: Middle
+			pub mode: Mode
+			pub raw: *U8
+		}
+
+		@ReprC
+		pub struct Middle {
+			pub inner: Zeta
+			pub weight: F32
+		}
+
+		@ReprC
+		pub struct Zeta {
+			pub x: F64
+			pub y: F64
+		}
+
+		@Export("lin_eval_alpha")
+		pub fun EvalAlpha(a: Alpha) -> Alpha { a }
+		"""
+	let opts = Options{
+		packageName: "com.acme.topo"
+		className: "TopoBridge"
+		libName: "topo_core"
+	}
+	let bundle = GenerateFromSource("src/topo.lin", src, opts)
+	t.Assert(!bundle.model.HasErrors(), "acyclic nested @ReprC structs must validate cleanly")
+	let c = bundle.jniC
+
+	// Verify strict topological definition order: Zeta < Middle < Alpha.
+	let idxZeta = c.IndexOf("struct Zeta {")
+	let idxMiddle = c.IndexOf("struct Middle {")
+	let idxAlpha = c.IndexOf("struct Alpha {")
+	t.Assert(idxZeta >= 0 && idxMiddle >= 0 && idxAlpha >= 0, "all three C structs must be emitted")
+	t.Assert(idxZeta < idxMiddle, "struct Zeta must be defined before struct Middle")
+	t.Assert(idxMiddle < idxAlpha, "struct Middle must be defined before struct Alpha")
+	t.Assert(c.Contains("(*env)->FindClass(env, \"com/acme/topo/Mode\")"))
+	t.Assert(!c.Contains("FindClass(env, \"L"))
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let jniPath = tmp + "/jni.h"
+	let cPath = tmp + "/topo_core_jni.c"
+	let errPath = tmp + "/cc_err.txt"
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
+	t.Assert(fs.WriteText(cPath, c).Ok() != .None)
+	let cc = FindCCompiler()
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
+	}
+	let cmd = QuoteShellArg(cc) + " -std=c11 -Wall -Wextra -fsyntax-only -I " + QuoteShellArg(tmp) + " " + QuoteShellArg(cPath) + " > " + QuoteShellArg(errPath) + " 2>&1"
+	let rc = RunShellCmd(cmd)
+	let errText = fs.ReadText(errPath).Ok() ?? ""
+	t.Assert(rc == 0, "generated JNI C for Alpha->Middle->Zeta must compile cleanly: " + errText)
 }
 
 @Bench

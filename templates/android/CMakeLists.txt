@@ -3,7 +3,7 @@ project(lin_bridge_jni C)
 
 set(LIN_LIB_NAME "lin_bridge" CACHE STRING "JNI library name loaded by System.loadLibrary(...) in Kotlin")
 set(LIN_CORE_LIB_NAME "${LIN_LIB_NAME}_core" CACHE STRING "Base name of the prebuilt Lin shared library (without lib prefix)")
-set(LIN_JNI_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/jni/${LIN_LIB_NAME}_jni.c" CACHE FILEPATH "Path to generated JNI C glue")
+set(LIN_JNI_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/${LIN_LIB_NAME}_jni.c" CACHE FILEPATH "Path to generated JNI C glue (override if using a custom cOutFile subdirectory)")
 
 # Import the prebuilt Lin-compiled shared library (16KB page-aligned lib<LIN_CORE_LIB_NAME>.so)
 add_library(lin_core SHARED IMPORTED)
