@@ -123,7 +123,7 @@ def BridgeModel {
 
 	pub fun HasErrors(self) -> Bool {
 		for d in self.diagnostics {
-			if d.severity == "error" { return true }
+			if d.severity == .Error { return true }
 		}
 		false
 	}
@@ -457,9 +457,16 @@ fun ShouldExportFunc(fn: gen.FuncInfo, opts: Options) -> Bool {
 	false
 }
 
+fun AttrArgTrimmed(a: gen.AttrInfo, argName: String, posIdx: I64) -> String {
+	match a.Arg(argName, posIdx) {
+		.Some(v) => v.Trim()
+		.None => ""
+	}
+}
+
 fun ResolveCSymbol(fn: gen.FuncInfo) -> String {
 	if let .Some(expAttr) = AttrsGet(fn.attrs, "Export") {
-		let sym = expAttr.Arg("symbol", 0).Trim()
+		let sym = AttrArgTrimmed(expAttr, "symbol", 0)
 		if sym.Len() > 0 { return sym }
 	}
 	if fn.owner.Len() > 0 { return fn.owner + "_" + fn.name }
@@ -468,7 +475,7 @@ fun ResolveCSymbol(fn: gen.FuncInfo) -> String {
 
 fun ResolveKotlinFuncName(fn: gen.FuncInfo) -> String {
 	if let .Some(a) = AttrsGet(fn.attrs, "AndroidExport") {
-		let custom = a.Arg("name", 0).Trim()
+		let custom = AttrArgTrimmed(a, "name", 0)
 		if custom.Len() > 0 { return custom }
 	}
 	ToCamelCase(fn.name)
@@ -476,7 +483,7 @@ fun ResolveKotlinFuncName(fn: gen.FuncInfo) -> String {
 
 fun ResolveKotlinTypeName(origName: String, attrs: List[gen.AttrInfo]) -> String {
 	if let .Some(a) = AttrsGet(attrs, "AndroidExport") {
-		let custom = a.Arg("name", 0).Trim()
+		let custom = AttrArgTrimmed(a, "name", 0)
 		if custom.Len() > 0 { return custom }
 	}
 	origName
@@ -484,7 +491,7 @@ fun ResolveKotlinTypeName(origName: String, attrs: List[gen.AttrInfo]) -> String
 
 fun ExtractDoc(attrs: List[gen.AttrInfo]) -> String {
 	if let .Some(a) = AttrsGet(attrs, "AndroidExport") {
-		return a.Arg("doc", 1).Trim()
+		return AttrArgTrimmed(a, "doc", 1)
 	}
 	""
 }
@@ -573,7 +580,7 @@ fun StructValueReaches(structs: List[BridgeStruct], startName: String, targetNam
 pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	if !IsValidPackageName(opts.packageName) {
 		model.diagnostics.Push(gen.GenDiagnostic{
-			severity: "error"
+			severity: .Error
 			file: "lin.toml"
 			line: 1
 			message: "invalid Android packageName \"" + opts.packageName + "\""
@@ -581,7 +588,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	}
 	if !IsValidCSymbol(opts.className.Trim()) {
 		model.diagnostics.Push(gen.GenDiagnostic{
-			severity: "error"
+			severity: .Error
 			file: "lin.toml"
 			line: 1
 			message: "invalid Kotlin className \"" + opts.className + "\""
@@ -589,7 +596,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	}
 	if !IsValidCSymbol(opts.libName.Trim()) {
 		model.diagnostics.Push(gen.GenDiagnostic{
-			severity: "error"
+			severity: .Error
 			file: "lin.toml"
 			line: 1
 			message: "invalid native libName \"" + opts.libName + "\""
@@ -600,7 +607,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	for en in model.enums {
 		if seenTypes.Has(en.kotlinName) {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: en.file
 				line: en.line
 				message: "duplicate exported Android enum name \"" + en.kotlinName + "\""
@@ -611,7 +618,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	for st in model.structs {
 		if seenTypes.Has(st.kotlinName) {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: st.file
 				line: st.line
 				message: "duplicate exported Android struct name \"" + st.kotlinName + "\""
@@ -622,7 +629,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 			match fld.typ {
 				.Unsupported(raw) => {
 					model.diagnostics.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: if fld.line > 0 { fld.line } else { st.line }
 						message: "unsupported Android bridge field type \"" + raw + "\" in struct \"" + st.name + "." + fld.name + "\""
@@ -631,7 +638,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 				.Struct(refRaw) => {
 					if st.isReprC && !IsKnownReprCStruct(model.structs, refRaw) {
 						model.diagnostics.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: if fld.line > 0 { fld.line } else { st.line }
 							message: "SEM042: @ReprC struct \"" + st.name + "\" field \"" + fld.name + "\" type \"" + fld.rawType + "\" is not FFI-safe (nested struct must also be @ReprC)"
@@ -640,7 +647,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 						let depName = ResolveStructRefName(model.structs, refRaw)
 						if StructValueReaches(model.structs, depName, st.kotlinName) {
 							model.diagnostics.Push(gen.GenDiagnostic{
-								severity: "error"
+								severity: .Error
 								file: st.file
 								line: if fld.line > 0 { fld.line } else { st.line }
 								message: "recursive by-value struct field \"" + st.name + "." + fld.name + "\" (type \"" + refRaw + "\") cannot be represented in C; use a raw pointer \"*" + refRaw + "\" instead"
@@ -651,7 +658,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 				_ => {
 					if st.isReprC && !IsFfiSafeReprCFieldType(fld.typ, model.structs, model.enums) {
 						model.diagnostics.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: if fld.line > 0 { fld.line } else { st.line }
 							message: "SEM042: @ReprC struct \"" + st.name + "\" field \"" + fld.name + "\" type \"" + fld.rawType + "\" is not FFI-safe (use primitives, raw pointers, or @ReprC structs/enums; use @Serialize for String/List[U8] models)"
@@ -667,7 +674,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 	for fn in model.functions {
 		if !IsPureAscii(fn.cSymbol) || !IsValidCSymbol(fn.cSymbol) {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: fn.file
 				line: fn.line
 				message: "invalid C export symbol \"" + fn.cSymbol + "\" on function \"" + fn.linName + "\""
@@ -675,7 +682,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 		}
 		if seenCSyms.Has(fn.cSymbol) {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: fn.file
 				line: fn.line
 				message: "duplicate exported C symbol \"" + fn.cSymbol + "\""
@@ -685,7 +692,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 
 		if seenKtMethods.Has(fn.kotlinName) {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: fn.file
 				line: fn.line
 				message: "duplicate exported Kotlin method name \"" + fn.kotlinName + "\""
@@ -697,7 +704,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 			match p.typ {
 				.Unsupported(raw) => {
 					model.diagnostics.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: fn.file
 						line: fn.line
 						message: "unsupported Android bridge parameter type \"" + raw + "\" for parameter \"" + p.name + "\" in \"" + fn.linName + "\""
@@ -705,7 +712,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 				}
 				.Unit => {
 					model.diagnostics.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: fn.file
 						line: fn.line
 						message: "Unit parameter \"" + p.name + "\" is not supported in JNI function \"" + fn.linName + "\""
@@ -717,7 +724,7 @@ pub fun ValidateModel(var model: BridgeModel, opts: Options) {
 		match fn.retType {
 			.Unsupported(raw) => {
 				model.diagnostics.Push(gen.GenDiagnostic{
-					severity: "error"
+					severity: .Error
 					file: fn.file
 					line: fn.line
 					message: "unsupported Android bridge return type \"" + raw + "\" in \"" + fn.linName + "\""
@@ -754,7 +761,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 		if !ShouldExportEnum(en, opts) { continue }
 		if en.typeParams.Len() > 0 {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: en.file
 				line: en.line
 				message: "generic enum \"" + en.name + "\" cannot be exported across Android JNI bridge"
@@ -773,7 +780,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 		}
 		if hasPayload {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: en.file
 				line: en.line
 				message: "algebraic enum \"" + en.name + "\" with variant payloads is not supported across C JNI ABI"
@@ -797,7 +804,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 		if !ShouldExportStruct(st, opts) { continue }
 		if st.typeParams.Len() > 0 {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: st.file
 				line: st.line
 				message: "generic struct \"" + st.name + "\" cannot be exported across Android JNI bridge"
@@ -835,7 +842,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 		if !ShouldExportFunc(fn, opts) { continue }
 		if fn.typeParams.Len() > 0 {
 			model.diagnostics.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: fn.file
 				line: fn.line
 				message: "generic function \"" + fn.name + "\" cannot be exported across Android JNI bridge"
@@ -847,7 +854,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 		for p in fn.params {
 			if p.isVariadic {
 				model.diagnostics.Push(gen.GenDiagnostic{
-					severity: "error"
+					severity: .Error
 					file: fn.file
 					line: fn.line
 					message: "variadic parameter \"" + p.name + "\" is not supported in Android JNI function \"" + fn.name + "\""
@@ -886,7 +893,7 @@ pub fun ExtractModel(snap: gen.Snapshot, opts: Options) -> BridgeModel {
 pub fun ExtractModelFromJson(snapshotJson: String, opts: Options) -> Result[BridgeModel, String] {
 	match gen.ParseSnapshot(snapshotJson) {
 		.Ok(snap) => .Ok(ExtractModel(snap, opts))
-		.Err(e) => .Err(e)
+		.Err(e) => .Err(e.ToString())
 	}
 }
 
@@ -1085,9 +1092,9 @@ pub fun ExtractModelFromSource(fileName: String, src: String, opts: Options) -> 
 						continue
 					}
 					var decl = fl
-					var fVis = "private"
+					var fVis: gen.Visibility = .Private
 					if decl.StartsWith("pub ") {
-						fVis = "pub"
+						fVis = .Pub
 						decl = decl.Slice(4, decl.Len()).Trim()
 					}
 					var fIsLet = false
@@ -1122,7 +1129,7 @@ pub fun ExtractModelFromSource(fileName: String, src: String, opts: Options) -> 
 				modAlias: ""
 				file: fileName
 				line: lineNum
-				vis: if isPub { "pub" } else { "private" }
+				vis: if isPub { .Pub } else { .Private }
 				attrs: pendingAttrs
 				typeParams: []
 				fields: fields
@@ -1173,7 +1180,7 @@ pub fun ExtractModelFromSource(fileName: String, src: String, opts: Options) -> 
 				modAlias: ""
 				file: fileName
 				line: lineNum
-				vis: if isPub { "pub" } else { "private" }
+				vis: if isPub { .Pub } else { .Private }
 				attrs: pendingAttrs
 				typeParams: []
 				baseType: baseType
@@ -1245,7 +1252,7 @@ pub fun ExtractModelFromSource(fileName: String, src: String, opts: Options) -> 
 					modAlias: ""
 					file: fileName
 					line: lineNum
-					vis: if isPub { "pub" } else { "private" }
+					vis: if isPub { .Pub } else { .Private }
 					attrs: pendingAttrs
 					typeParams: []
 					params: params
