@@ -3,6 +3,7 @@
 import std.fs
 import std.gen
 import std.os
+import std.process
 import std.strings
 import std.testing
 
@@ -63,7 +64,7 @@ fun ReadU64LE(b: String, off: I64) -> I64 {
 }
 
 fun QuoteShellArg(s: String) -> String {
-	if os.HostOS() == "windows" {
+	if BuildTarget.OS == .Windows {
 		let norm = s.Replace("/", "\\")
 		if norm.Contains(" ") { return "\"" + norm + "\"" }
 		return norm
@@ -72,16 +73,26 @@ fun QuoteShellArg(s: String) -> String {
 }
 
 fun RunShellCmd(cmd: String) -> I64 {
-	if os.HostOS() == "windows" {
-		// cmd.exe wraps `system()` through `cmd /c` and strips the outermost quotes,
-		// so quote the whole command when it starts with a quoted executable path.
-		return os.RunCmd("\"" + cmd + "\"")
+	if BuildTarget.OS == .Windows {
+		var c = process.Command.New("cmd.exe")
+		c.Arg("/c")
+		c.Arg(cmd)
+		return match c.Status() {
+			.Ok(rc) => rc
+			.Err(_) => -1
+		}
 	}
-	os.RunCmd(cmd)
+	var c = process.Command.New("sh")
+	c.Arg("-c")
+	c.Arg(cmd)
+	match c.Status() {
+		.Ok(rc) => rc
+		.Err(_) => -1
+	}
 }
 
 fun FindLocalLinBinary() -> String {
-	let isWin = os.HostOS() == "windows"
+	let isWin = BuildTarget.OS == .Windows
 	let binName = if isWin { "lin.exe" } else { "lin" }
 	let envBin = os.Env("LIN_BIN").Trim()
 	if envBin.Len() > 0 && fs.Exists(envBin) { return envBin }
@@ -102,16 +113,19 @@ fun FindLocalLinBinary() -> String {
 	""
 }
 
-fun FindCCompiler() -> String {
-	if os.HostOS() == "windows" {
-		if os.RunCmd("where cc >nul 2>&1") == 0 { return "cc" }
-		if os.RunCmd("where clang >nul 2>&1") == 0 { return "clang" }
-		if os.RunCmd("where gcc >nul 2>&1") == 0 { return "gcc" }
-		return ""
+fun HasTool(name: String) -> Bool {
+	var c = process.Command.New(name)
+	c.Arg("--version")
+	match c.Output() {
+		.Ok(out) => out.IsSuccess()
+		.Err(_) => false
 	}
-	if os.RunCmd("cc --version >/dev/null 2>&1") == 0 { return "cc" }
-	if os.RunCmd("clang --version >/dev/null 2>&1") == 0 { return "clang" }
-	if os.RunCmd("gcc --version >/dev/null 2>&1") == 0 { return "gcc" }
+}
+
+fun FindCCompiler() -> String {
+	if HasTool("cc") { return "cc" }
+	if HasTool("clang") { return "clang" }
+	if HasTool("gcc") { return "gcc" }
 	""
 }
 
@@ -267,7 +281,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/math.lin"
 		line: 5
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", []), MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -275,7 +289,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 			line: 6
 			typ: "F64"
 			resolvedType: "F64"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}, gen.FieldInfo{
@@ -283,7 +297,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 			line: 7
 			typ: "F64"
 			resolvedType: "F64"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -294,7 +308,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/net.lin"
 		line: 12
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -302,7 +316,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 			line: 13
 			typ: "I64"
 			resolvedType: "I64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -310,7 +324,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 			line: 14
 			typ: "List[U8]"
 			resolvedType: "List[U8]"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -321,7 +335,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/net.lin"
 		line: 20
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		baseType: "I32"
@@ -335,7 +349,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/math.lin"
 		line: 30
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_add_numbers")]), MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -364,7 +378,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/text.lin"
 		line: 40
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_greet_user")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -386,7 +400,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/crypto.lin"
 		line: 50
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_hash_bytes")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -408,7 +422,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/math.lin"
 		line: 60
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_scale_vec")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -437,7 +451,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/net.lin"
 		line: 70
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_check_status")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -466,7 +480,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/net.lin"
 		line: 80
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_hidden")]), MakeAttr("AndroidSkip", [])]
 		typeParams: []
 		params: []
@@ -592,7 +606,7 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/bad.lin"
 		line: 10
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_bad_map")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -613,7 +627,7 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/bad.lin"
 		line: 20
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_gen_id")])]
 		typeParams: ["T"]
 		params: []
@@ -627,7 +641,7 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/bad.lin"
 		line: 30
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
 		typeParams: []
 		params: []
@@ -641,7 +655,7 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/bad.lin"
 		line: 40
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
 		typeParams: []
 		params: []
@@ -653,7 +667,7 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/bad.lin"
 		line: 50
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("AndroidExport", [])]
 		typeParams: []
 		baseType: ""
@@ -708,7 +722,7 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	let outDir = tmp + "/gen_out"
 	let diagPath = tmp + "/diag.txt"
 	let inp = gen.GenInput{
-		phase: "sem"
+		phase: .Sem
 		projectDir: "."
 		outputDir: outDir
 		inputs: []
@@ -740,7 +754,7 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 
 	// Empty snapshot produces diagnostic and exit code 1.
 	let badInp = gen.GenInput{
-		phase: "sem"
+		phase: .Sem
 		projectDir: "."
 		outputDir: outDir
 		inputs: []
@@ -755,7 +769,7 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	let errOutDir = tmp + "/android_err_out"
 	let errDiagPath = tmp + "/android_err_diag.txt"
 	let errModelInp = gen.GenInput{
-		phase: "sem"
+		phase: .Sem
 		projectDir: "."
 		outputDir: errOutDir
 		inputs: []
@@ -889,7 +903,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/p0.lin"
 		line: 1
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		baseType: "I32"
@@ -900,7 +914,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/p0.lin"
 		line: 5
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -908,7 +922,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 			line: 6
 			typ: "I64"
 			resolvedType: "I64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -916,7 +930,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 			line: 7
 			typ: "I32"
 			resolvedType: "I32"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -926,7 +940,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/p0.lin"
 		line: 12
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -934,7 +948,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 			line: 13
 			typ: "Header"
 			resolvedType: "Header"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}]
@@ -946,7 +960,7 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		modAlias: ""
 		file: "src/p0.lin"
 		line: 20
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_env")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -1001,7 +1015,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 1
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		baseType: "I32"
@@ -1012,7 +1026,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 5
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -1020,7 +1034,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 6
 			typ: "F64"
 			resolvedType: "F64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -1028,7 +1042,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 7
 			typ: "F64"
 			resolvedType: "F64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}]
@@ -1038,7 +1052,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 10
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -1046,7 +1060,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 11
 			typ: "I64"
 			resolvedType: "I64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -1054,7 +1068,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 12
 			typ: "U32"
 			resolvedType: "U32"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -1064,7 +1078,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 14
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -1072,7 +1086,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 15
 			typ: "I64"
 			resolvedType: "I64"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -1080,7 +1094,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 16
 			typ: "String"
 			resolvedType: "String"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}, gen.FieldInfo{
@@ -1088,7 +1102,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 17
 			typ: "List[U8]"
 			resolvedType: "List[U8]"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -1098,7 +1112,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 20
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		fields: [gen.FieldInfo{
@@ -1106,7 +1120,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 21
 			typ: "Header"
 			resolvedType: "Header"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -1114,7 +1128,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 22
 			typ: "Status"
 			resolvedType: "Status"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}, gen.FieldInfo{
@@ -1122,7 +1136,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 23
 			typ: "Vec2"
 			resolvedType: "Vec2"
-			vis: "pub"
+			vis: .Pub
 			isLet: true
 			attrs: []
 		}, gen.FieldInfo{
@@ -1130,7 +1144,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 24
 			typ: "Bool"
 			resolvedType: "Bool"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}, gen.FieldInfo{
@@ -1138,7 +1152,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 			line: 25
 			typ: "*U8"
 			resolvedType: "*U8"
-			vis: "pub"
+			vis: .Pub
 			isLet: false
 			attrs: []
 		}]
@@ -1150,7 +1164,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 30
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_envelope")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -1178,7 +1192,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 40
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_echo_status")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -1199,7 +1213,7 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		modAlias: ""
 		file: "src/nested.lin"
 		line: 50
-		vis: "pub"
+		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_payload")])]
 		typeParams: []
 		params: [gen.ParamInfo{
@@ -1875,7 +1889,7 @@ fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) 
 			modAlias: ""
 			file: "src/bad_reprc.lin"
 			line: 2
-			vis: "pub"
+			vis: .Pub
 			attrs: [MakeAttr("ReprC", [])]
 			typeParams: []
 			fields: [gen.FieldInfo{
@@ -1883,7 +1897,7 @@ fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) 
 				line: 3
 				typ: "String"
 				resolvedType: "String"
-				vis: "pub"
+				vis: .Pub
 				isLet: false
 				attrs: []
 			}]
@@ -1973,9 +1987,9 @@ fun TestNestedReprCTopologicalOrderAlphaBeforeZetaCompiles(t: ^testing.Test) {
 	let c = bundle.jniC
 
 	// Verify strict topological definition order: Zeta < Middle < Alpha.
-	let idxZeta = c.IndexOf("struct Zeta {")
-	let idxMiddle = c.IndexOf("struct Middle {")
-	let idxAlpha = c.IndexOf("struct Alpha {")
+	let idxZeta = c.IndexOf("struct Zeta {") ?? -1
+	let idxMiddle = c.IndexOf("struct Middle {") ?? -1
+	let idxAlpha = c.IndexOf("struct Alpha {") ?? -1
 	t.Assert(idxZeta >= 0 && idxMiddle >= 0 && idxAlpha >= 0, "all three C structs must be emitted")
 	t.Assert(idxZeta < idxMiddle, "struct Zeta must be defined before struct Middle")
 	t.Assert(idxMiddle < idxAlpha, "struct Middle must be defined before struct Alpha")

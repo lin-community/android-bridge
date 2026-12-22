@@ -1,7 +1,7 @@
 [package]
 name = "android-bridge"
-version = "0.1.4"
-lin = ">=0.19.1"
+version = "0.1.5"
+lin = ">=0.20.0"
 entry = "src"
 description = "Pure-Lin std.gen Android JNI & Kotlin bridge generator with Gradle/NDK starter template for 16KB-aligned Android shared libraries."
 description_zh = "基于 std.gen 的纯 Lin Android JNI 与 Kotlin 桥接代码生成器，附带 16KB 对齐 .so 的 Gradle/NDK 工程模板。"
