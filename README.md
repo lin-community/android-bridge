@@ -27,7 +27,7 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 
 ```toml
 [dependencies]
-"lin-community/android-bridge" = "0.1.5"
+"lin-community/android-bridge" = "0.1.6"
 ```
 
 ```bash
@@ -45,7 +45,7 @@ version = "0.1.0"
 entry = "src"
 
 [dependencies]
-"lin-community/android-bridge" = "0.1.5"
+"lin-community/android-bridge" = "0.1.6"
 
 [[generators]]
 name = "android_jni"
