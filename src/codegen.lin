@@ -790,7 +790,7 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 		match fld.typ {
 			.Enum(enRaw) => {
 				let enName = EnumTypeName(enums, enRaw)
-				let argName = "arg" + I64ToString(fi)
+				let argName = "arg" + fi.ToString()
 				sb.Append("    jobject " + argName + " = lin_jni_enum_to_obj_" + enName + "(env, val->" + fld.name + ");\n")
 				sb.Append("    if (" + argName + " == NULL || (*env)->ExceptionCheck(env)) {\n")
 				sb.Append("        if (" + argName + " != NULL) { (*env)->DeleteLocalRef(env, " + argName + "); }\n")
@@ -804,7 +804,7 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 			}
 			.Struct(stRaw) => {
 				let stName = StructTypeName(structs, stRaw)
-				let argName = "arg" + I64ToString(fi)
+				let argName = "arg" + fi.ToString()
 				sb.Append("    jobject " + argName + " = lin_jni_marshal_" + stName + "(env, &val->" + fld.name + ");\n")
 				sb.Append("    if (" + argName + " == NULL || (*env)->ExceptionCheck(env)) {\n")
 				sb.Append("        if (" + argName + " != NULL) { (*env)->DeleteLocalRef(env, " + argName + "); }\n")
@@ -827,7 +827,7 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 		match fld.typ {
 			.Bool => sb.Append("(jboolean)(val->" + fld.name + " ? JNI_TRUE : JNI_FALSE)")
 			.RawPtr(_) => sb.Append("(jlong)(uintptr_t)(val->" + fld.name + ")")
-			.Enum(_) | .Struct(_) => sb.Append("arg" + I64ToString(fi))
+			.Enum(_) | .Struct(_) => sb.Append("arg" + fi.ToString())
 			.String | .Bytes => sb.Append("NULL")
 			_ => sb.Append("(" + JniTypeForBridgeType(fld.typ, structs) + ")(val->" + fld.name + ")")
 		}
@@ -1111,7 +1111,7 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	for en in enums {
 		sb.Append("typedef " + CBaseTypeForEnum(en.baseType) + " " + en.kotlinName + ";\n")
 		for vr in en.variants {
-			sb.Append("#define " + en.kotlinName + "_" + vr.name + " ((" + en.kotlinName + ")" + I64ToString(vr.rawValue) + ")\n")
+			sb.Append("#define " + en.kotlinName + "_" + vr.name + " ((" + en.kotlinName + ")" + vr.rawValue.ToString() + ")\n")
 		}
 		sb.Append("\n")
 	}
@@ -1297,7 +1297,7 @@ fun RenderKotlinEnum(en: BridgeEnum) -> String {
 		var vi = 0
 		for vr in en.variants {
 			let term = if vi + 1 < en.variants.Len() { "," } else { ";" }
-			sb.Append("    " + EscapeKotlinIdent(vr.name) + "(" + I64ToString(vr.rawValue) + ")" + term + "\n")
+			sb.Append("    " + EscapeKotlinIdent(vr.name) + "(" + vr.rawValue.ToString() + ")" + term + "\n")
 			vi += 1
 		}
 	}
