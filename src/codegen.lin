@@ -1,5 +1,6 @@
 //! Deterministic Android JNI C glue (`<lib>_jni.c`) and Kotlin wrapper (`<Class>.kt`) code generator.
 
+import bridge_core
 import std.strings
 
 // --- JNI Name Mangling & Kotlin Keyword Escaping ---
@@ -134,7 +135,7 @@ fun CopyAndSortEnums(src: List[BridgeEnum]) -> List[BridgeEnum] {
 	for i < out.Len() {
 		let cur = out[i]
 		var j = i - 1
-		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
 			out[j + 1] = out[j]
 			j -= 1
 		}
@@ -153,7 +154,7 @@ fun CopyAndSortStructs(src: List[BridgeStruct]) -> List[BridgeStruct] {
 	for i < out.Len() {
 		let cur = out[i]
 		var j = i - 1
-		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
 			out[j + 1] = out[j]
 			j -= 1
 		}
@@ -172,7 +173,7 @@ fun CopyAndSortFuncs(src: List[BridgeFunc]) -> List[BridgeFunc] {
 	for i < out.Len() {
 		let cur = out[i]
 		var j = i - 1
-		for j >= 0 && CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
 			out[j + 1] = out[j]
 			j -= 1
 		}
@@ -616,7 +617,7 @@ fun NeedsKotlinWrapper(fn: BridgeFunc, structs: List[BridgeStruct]) -> Bool {
 fun CapitalizeFirstAscii(s: String) -> String {
 	if s.Len() == 0 { return "Call" }
 	let sb = StringBuilder.New()
-	sb.AppendByte(ByteToAsciiUpper(s.ByteAt(0)))
+	sb.AppendByte(s.ByteAt(0).ToAsciiUpper())
 	if s.Len() > 1 {
 		sb.Append(s.Slice(1, s.Len()))
 	}

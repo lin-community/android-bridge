@@ -8,3 +8,4 @@ description_zh = "基于 std.gen 的纯 Lin Android JNI 与 Kotlin 桥接代码�
 license = "Apache-2.0"
 
 [dependencies]
+bridge_core = { pkg = "lin-community/bridge-core", version = ">=0.1.0" }
