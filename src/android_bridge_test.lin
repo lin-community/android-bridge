@@ -893,6 +893,12 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 		"""
 
 	t.Assert(fs.WriteText(appDir + "/lin.toml", tomlSrc).Ok() != .None)
+	if fs.Exists(pkgDir + "/lin.lock") {
+		match fs.ReadText(pkgDir + "/lin.lock") {
+			.Ok(lockSrc) => t.Assert(fs.WriteText(appDir + "/lin.lock", lockSrc).Ok() != .None)
+			.Err(_) => {}
+		}
+	}
 	t.Assert(fs.WriteText(appDir + "/bridge_gen.lin", genEntry).Ok() != .None)
 	t.Assert(fs.WriteText(appDir + "/src/lib.lin", libSrc).Ok() != .None)
 
