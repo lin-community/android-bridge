@@ -27,7 +27,7 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 
 ```toml
 [dependencies]
-"lin-community/android-bridge" = "0.1.6"
+"lin-community/android-bridge" = "0.1.9"
 ```
 
 ```bash
@@ -45,7 +45,7 @@ version = "0.1.0"
 entry = "src"
 
 [dependencies]
-"lin-community/android-bridge" = "0.1.6"
+"lin-community/android-bridge" = "0.1.9"
 
 [[generators]]
 name = "android_jni"
@@ -81,6 +81,17 @@ lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_
 ```
 
 `templates/android/CMakeLists.txt` imports `liblin_bridge_core.so` and builds the generated `lin_bridge_jni.c` shim into `liblin_bridge.so`, so Kotlin's `System.loadLibrary("lin_bridge")` loads the JNI entrypoints and transitively loads the Lin core `.so`. See `templates/android/` (`build.gradle.kts`, `CMakeLists.txt`, `build-android.sh`) for the complete Android Library + CMake JNI setup.
+
+## Android 16KB Page Alignment & JNI/Gradle Troubleshooting
+
+| Symptom / Error | Root Cause | Resolution / Workaround |
+| --- | --- | --- |
+| `UnsatisfiedLinkError: dlopen failed: cannot locate symbol "__libc_start_main"` on `System.loadLibrary()` | **`LIN_ISSUES.md #ISSUE-091` (pending upstream fix in Lin > 0.21.0)**: `Lin 0.21.0` `aarch64-android` / `x86_64-android` `--shared` emits a dead `_start` stub and a spurious `.rela.dyn` dynamic relocation for glibc's `__libc_start_main`, which Android Bionic `libc.so` does not provide. | **Temporary post-build workaround (until upstream fix lands)**: parse ELF64 `.rela.dyn` / `.dynsym` / `.dynstr` and rewrite the relocation entry type referencing `__libc_start_main` to `R_AARCH64_NONE` / `R_X86_64_NONE` (`0`) so Android's dynamic linker skips the dead stub. Verify with `llvm-readelf --relocs --dyn-syms lib<name>.so \| grep __libc_start_main`. |
+| Android 15+ rejects `.so` (`LOAD segment not aligned at 16384`) | Native shared library ELF `LOAD` segments lack 16KB (`0x4000`) alignment, or APK packages `.so` compressed. | Enable `-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` and `-Wl,-z,max-page-size=16384` in `CMakeLists.txt`, plus `packaging { jniLibs { useLegacyPackaging = false } }` in `build.gradle.kts`. Verify with `llvm-readelf -l lib<name>.so` and `zipalign -c -P 16 -v 4 app.apk`. |
+| `UnsatisfiedLinkError: dlopen failed: library "lib<name>_core.so" not found` | Prebuilt Lin core `.so` is missing from `src/main/jniLibs/<abi>/`, ABI is filtered out, or `LIN_CORE_LIB_NAME` mismatches. | Place both `arm64-v8a` and `x86_64` builds under `src/main/jniLibs/<abi>/lib<name>_core.so`, confirm `abiFilters` includes them, and match `LIN_CORE_LIB_NAME` in `CMakeLists.txt`. |
+| `UnsatisfiedLinkError: No implementation found for ...` | Package, class, `useObject` (`object` vs `class`), or method name diverged between Kotlin and generated C `Java_<pkg>_<Class>_<method>`. | Ensure `Options.packageName`, `className`, and `useObject` match the Kotlin caller, re-run the `std.gen` generator, and check JNI mangling (`_` -> `_1`, `.` -> `_`). |
+| `SEM042` / unsupported `@ReprC` struct field diagnostic | `@ReprC` structs cannot contain `String`, `List[U8]`, or non-`@ReprC` structs/enums across the C ABI. | Switch to `@Serialize` for Kotlin data classes containing `String` or `ByteArray`, or pass them directly as top-level exported function parameters/returns. |
+| CMake cannot find generated `<lib>_jni.c` | `[[generators]]` `output` directory or custom `cOutFile` differs from `LIN_JNI_SOURCE` in `CMakeLists.txt`. | Pass `-DLIN_JNI_SOURCE=...` to CMake (or align `[[generators]]` `output = "android/generated"`) and include the Kotlin output directory in `sourceSets.main.kotlin.srcDirs`. |
 
 ## Programmatic API
 

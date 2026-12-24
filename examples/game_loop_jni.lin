@@ -1,0 +1,79 @@
+//! Example: Generate Android JNI C glue and Kotlin wrapper for a native game loop core.
+//!
+//! Check from the package root:
+//!   lin check --deny-warnings examples/game_loop_jni.lin
+
+// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-081 (`import android_bridge` fails with PKG009 for hyphenated package names in Lin 0.21.0); use `import src as android_bridge`.
+import src as android_bridge
+
+pub fun Main() -> I64 {
+	let opts = android_bridge.Options{
+		packageName: "com.example.arcade"
+		className: "GameLoopBridge"
+		libName: "pocket_arcade"
+	}
+
+	let gameCoreSrc = """
+		@ReprC
+		pub enum(I32) GamePhase {
+			Title = 0
+			Playing = 1
+			Paused = 2
+			GameOver = 3
+		}
+
+		@ReprC
+		pub struct InputState {
+			pub moveX: F32
+			pub moveY: F32
+			pub firePressed: Bool
+		}
+
+		@ReprC
+		pub struct FrameSnapshot {
+			pub tick: I64
+			pub phase: GamePhase
+			pub playerX: F32
+			pub playerY: F32
+			pub score: I32
+		}
+
+		@Export("game_init")
+		@NoGC
+		pub fun GameInit(seed: I64) -> Bool { true }
+
+		@Export("game_step")
+		@NoGC
+		pub fun GameStep(input: InputState, dtSec: F32) -> FrameSnapshot {
+			FrameSnapshot{
+				tick: 1
+				phase: .Playing
+				playerX: input.moveX * dtSec
+				playerY: input.moveY * dtSec
+				score: 0
+			}
+		}
+
+		@Export("game_set_phase")
+		@NoGC
+		pub fun GameSetPhase(phase: GamePhase) -> Unit {}
+
+		@Export("game_reset")
+		@NoGC
+		pub fun GameReset() -> Unit {}
+		"""
+
+	let out = android_bridge.GenerateFromSource("src/game_core.lin", gameCoreSrc, opts)
+	if out.model.HasErrors() {
+		for d in out.model.diagnostics {
+			Println("error: " + d.file + ":" + d.line.ToString() + ": " + d.message)
+		}
+		return 1
+	}
+
+	Println("Generated " + out.cFileName + " (" + out.jniC.Len().ToString() + " bytes)")
+	Println("Generated " + out.kotlinFileName + " (" + out.kotlin.Len().ToString() + " bytes)")
+	Println("--- Kotlin ---")
+	Println(out.kotlin)
+	0
+}

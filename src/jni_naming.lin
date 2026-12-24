@@ -1,0 +1,184 @@
+//! JNI name mangling, Kotlin keyword escaping, C string/KDoc formatting, and deterministic sorting helpers.
+
+import bridge_core
+import std.strings
+
+// --- JNI Name Mangling & Kotlin Keyword Escaping ---
+
+fun HexNibbleLower(v: I64) -> U8 {
+	let hex = "0123456789abcdef"
+	hex.ByteAt(v & 15)
+}
+
+/// Mangles a single JNI identifier segment according to the JNI Specification:
+/// `_` -> `_1`, `;` -> `_2`, `[` -> `_3`, `.` and `/` -> `_`.
+pub fun JniMangleIdent(ident: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < ident.Len() {
+		let b = ident.ByteAt(i)
+		if b == b'_' {
+			sb.Append("_1")
+		} else if b == b';' {
+			sb.Append("_2")
+		} else if b == b'[' {
+			sb.Append("_3")
+		} else if b == b'.' || b == b'/' {
+			sb.Append("_")
+		} else if b < 128u8 {
+			sb.AppendByte(b)
+		} else {
+			let v = b as I64
+			sb.Append("_000")
+			sb.AppendByte(HexNibbleLower(v >> 4))
+			sb.AppendByte(HexNibbleLower(v))
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Computes the full JNI C function symbol `Java_<pkg>_<Class>_<method>` with proper JNI mangling.
+/// Package dots `.` become `_`, while literal underscores `_` in package, class, or method names become `_1`.
+pub fun JniFuncSymbol(packageName: String, className: String, methodName: String) -> String {
+	let sb = StringBuilder.New()
+	sb.Append("Java_")
+	let pkg = packageName.Trim()
+	if pkg.Len() > 0 {
+		var segIdx = 0
+		for seg in pkg.Split(".") {
+			if segIdx > 0 {
+				sb.Append("_")
+			}
+			sb.Append(JniMangleIdent(seg))
+			segIdx += 1
+		}
+		sb.Append("_")
+	}
+	sb.Append(JniMangleIdent(className.Trim()))
+	sb.Append("_")
+	sb.Append(JniMangleIdent(methodName.Trim()))
+	sb.Build()
+}
+
+/// Returns `true` if `ident` is a Kotlin hard keyword requiring backtick escaping.
+pub fun IsKotlinKeyword(ident: String) -> Bool {
+	match ident {
+		"as" | "break" | "class" | "continue" | "do" | "else" | "false" | "for" => true
+		"fun" | "if" | "in" | "interface" | "is" | "null" | "object" | "package" => true
+		"return" | "super" | "this" | "throw" | "true" | "try" | "typealias" | "typeof" => true
+		"val" | "var" | "when" | "while" => true
+		_ => false
+	}
+}
+
+/// Escapes Kotlin hard keywords with backticks (e.g. `when` -> `` `when` ``, `in` -> `` `in` ``).
+pub fun EscapeKotlinIdent(ident: String) -> String {
+	let t = ident.Trim()
+	if t.Len() == 0 { return "arg" }
+	if IsKotlinKeyword(t) { return "`" + t + "`" }
+	t
+}
+
+fun EscapeCString(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'"' {
+			sb.Append("\\\"")
+		} else if b == b'\\' {
+			sb.Append("\\\\")
+		} else if b == b'\n' {
+			sb.Append("\\n")
+		} else if b == b'\r' {
+			sb.Append("\\r")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun SanitizeDocComment(s: String) -> String {
+	s.Replace("\r\n", "\n").Replace("\r", "\n").Replace("*/", "*\\/")
+}
+
+fun AppendKDoc(sb: StringBuilder, indent: String, doc: String) {
+	let clean = SanitizeDocComment(doc.Trim())
+	if clean.Len() == 0 { return }
+	if !clean.Contains("\n") {
+		sb.Append(indent + "/** " + clean + " */\n")
+		return
+	}
+	sb.Append(indent + "/**\n")
+	for ln in clean.Split("\n") {
+		let t = ln.Trim()
+		if t.Len() > 0 {
+			sb.Append(indent + " * " + t + "\n")
+		} else {
+			sb.Append(indent + " *\n")
+		}
+	}
+	sb.Append(indent + " */\n")
+}
+
+// --- Deterministic Sorting ---
+
+fun CopyAndSortEnums(src: List[BridgeEnum]) -> List[BridgeEnum] {
+	var out: List[BridgeEnum] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}
+
+fun CopyAndSortStructs(src: List[BridgeStruct]) -> List[BridgeStruct] {
+	var out: List[BridgeStruct] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}
+
+fun CopyAndSortFuncs(src: List[BridgeFunc]) -> List[BridgeFunc] {
+	var out: List[BridgeFunc] = []
+	for item in src {
+		out.Push(item)
+	}
+	var i = 1
+	for i < out.Len() {
+		let cur = out[i]
+		var j = i - 1
+		for j >= 0 && bridge_core.CompareStr(out[j].kotlinName, cur.kotlinName) > 0 {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = cur
+		i += 1
+	}
+	out
+}

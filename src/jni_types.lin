@@ -1,0 +1,456 @@
+//! Android JNI, C, and Kotlin type mapping tables, descriptor builders, and symbol resolution helpers.
+
+import std.strings
+
+// --- Type Mapping Helpers ---
+
+fun LookupStruct(structs: List[BridgeStruct], name: String) -> ?BridgeStruct {
+	for st in structs {
+		if st.kotlinName == name || st.name == name { return .Some(st) }
+	}
+	.None
+}
+
+fun IsReprCStructName(structs: List[BridgeStruct], name: String) -> Bool {
+	match LookupStruct(structs, name) {
+		.Some(st) => st.isReprC
+		.None => false
+	}
+}
+
+/// Resolves a struct reference to the exact C/Kotlin type name emitted for it.
+fun StructTypeName(structs: List[BridgeStruct], name: String) -> String {
+	match LookupStruct(structs, name) {
+		.Some(st) => st.kotlinName
+		.None => name
+	}
+}
+
+/// Resolves an enum reference to the exact C/Kotlin type name emitted for it.
+fun EnumTypeName(enums: List[BridgeEnum], name: String) -> String {
+	for en in enums {
+		if en.kotlinName == name || en.name == name { return en.kotlinName }
+	}
+	name
+}
+
+/// Returns the C field storage type for a struct field, resolving nested struct/enum names.
+fun CTypeForField(bt: BridgeType, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	match bt {
+		.Struct(name) => StructTypeName(structs, name)
+		.Enum(name) => EnumTypeName(enums, name)
+		_ => CTypeForScalar(bt)
+	}
+}
+
+/// Rewrites any raw struct/enum type references to their effective Kotlin/C names.
+fun ResolveTypeNames(bt: BridgeType, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> BridgeType {
+	match bt {
+		.Struct(name) => .Struct(StructTypeName(structs, name))
+		.Enum(name) => .Enum(EnumTypeName(enums, name))
+		_ => bt
+	}
+}
+
+fun CBaseTypeForEnum(baseType: String) -> String {
+	match baseType.Trim() {
+		"I8" => "int8_t"
+		"I16" => "int16_t"
+		"I64" => "int64_t"
+		"U8" => "uint8_t"
+		"U16" => "uint16_t"
+		"U32" => "uint32_t"
+		"U64" => "uint64_t"
+		_ => "int32_t"
+	}
+}
+
+// --- Unified Type Mapping Table & JNI Signature Helpers ---
+
+struct AndroidTypeSpec {
+	cScalar: String
+	jniType: String
+	jniGetField: String
+	kotlinType: String
+	kotlinExternal: String
+	jniDefaultRet: String
+}
+
+fun LookupAndroidTypeSpec(bt: BridgeType, structs: List[BridgeStruct]) -> AndroidTypeSpec {
+	match bt {
+		.Unit => AndroidTypeSpec{
+			cScalar: "void"
+			jniType: "void"
+			jniGetField: "GetObjectField"
+			kotlinType: "Unit"
+			kotlinExternal: "Unit"
+			jniDefaultRet: ""
+		}
+		.Bool => AndroidTypeSpec{
+			cScalar: "bool"
+			jniType: "jboolean"
+			jniGetField: "GetBooleanField"
+			kotlinType: "Boolean"
+			kotlinExternal: "Boolean"
+			jniDefaultRet: "JNI_FALSE"
+		}
+		.I8 => AndroidTypeSpec{
+			cScalar: "int8_t"
+			jniType: "jbyte"
+			jniGetField: "GetByteField"
+			kotlinType: "Byte"
+			kotlinExternal: "Byte"
+			jniDefaultRet: "0"
+		}
+		.U8 => AndroidTypeSpec{
+			cScalar: "uint8_t"
+			jniType: "jbyte"
+			jniGetField: "GetByteField"
+			kotlinType: "Byte"
+			kotlinExternal: "Byte"
+			jniDefaultRet: "0"
+		}
+		.I16 => AndroidTypeSpec{
+			cScalar: "int16_t"
+			jniType: "jshort"
+			jniGetField: "GetShortField"
+			kotlinType: "Short"
+			kotlinExternal: "Short"
+			jniDefaultRet: "0"
+		}
+		.U16 => AndroidTypeSpec{
+			cScalar: "uint16_t"
+			jniType: "jshort"
+			jniGetField: "GetShortField"
+			kotlinType: "Short"
+			kotlinExternal: "Short"
+			jniDefaultRet: "0"
+		}
+		.I32 => AndroidTypeSpec{
+			cScalar: "int32_t"
+			jniType: "jint"
+			jniGetField: "GetIntField"
+			kotlinType: "Int"
+			kotlinExternal: "Int"
+			jniDefaultRet: "0"
+		}
+		.U32 => AndroidTypeSpec{
+			cScalar: "uint32_t"
+			jniType: "jint"
+			jniGetField: "GetIntField"
+			kotlinType: "Int"
+			kotlinExternal: "Int"
+			jniDefaultRet: "0"
+		}
+		.I64 => AndroidTypeSpec{
+			cScalar: "int64_t"
+			jniType: "jlong"
+			jniGetField: "GetLongField"
+			kotlinType: "Long"
+			kotlinExternal: "Long"
+			jniDefaultRet: "0"
+		}
+		.U64 => AndroidTypeSpec{
+			cScalar: "uint64_t"
+			jniType: "jlong"
+			jniGetField: "GetLongField"
+			kotlinType: "Long"
+			kotlinExternal: "Long"
+			jniDefaultRet: "0"
+		}
+		.ISize => AndroidTypeSpec{
+			cScalar: "intptr_t"
+			jniType: "jlong"
+			jniGetField: "GetLongField"
+			kotlinType: "Long"
+			kotlinExternal: "Long"
+			jniDefaultRet: "0"
+		}
+		.USize => AndroidTypeSpec{
+			cScalar: "uintptr_t"
+			jniType: "jlong"
+			jniGetField: "GetLongField"
+			kotlinType: "Long"
+			kotlinExternal: "Long"
+			jniDefaultRet: "0"
+		}
+		.F32 => AndroidTypeSpec{
+			cScalar: "float"
+			jniType: "jfloat"
+			jniGetField: "GetFloatField"
+			kotlinType: "Float"
+			kotlinExternal: "Float"
+			jniDefaultRet: "0.0f"
+		}
+		.F64 => AndroidTypeSpec{
+			cScalar: "double"
+			jniType: "jdouble"
+			jniGetField: "GetDoubleField"
+			kotlinType: "Double"
+			kotlinExternal: "Double"
+			jniDefaultRet: "0.0"
+		}
+		.String => AndroidTypeSpec{
+			cScalar: "void*"
+			jniType: "jstring"
+			jniGetField: "GetObjectField"
+			kotlinType: "String"
+			kotlinExternal: "String"
+			jniDefaultRet: "NULL"
+		}
+		.Bytes => AndroidTypeSpec{
+			cScalar: "void*"
+			jniType: "jbyteArray"
+			jniGetField: "GetObjectField"
+			kotlinType: "ByteArray"
+			kotlinExternal: "ByteArray"
+			jniDefaultRet: "NULL"
+		}
+		.RawPtr(inner) => {
+			let cPtr = match inner {
+				"U8" => "uint8_t*"
+				"I8" | "CChar" => "char*"
+				_ => "void*"
+			}
+			AndroidTypeSpec{
+				cScalar: cPtr
+				jniType: "jlong"
+				jniGetField: "GetLongField"
+				kotlinType: "Long"
+				kotlinExternal: "Long"
+				jniDefaultRet: "0"
+			}
+		}
+		.Enum(name) => AndroidTypeSpec{
+			cScalar: name
+			jniType: "jint"
+			jniGetField: "GetObjectField"
+			kotlinType: name
+			kotlinExternal: "Int"
+			jniDefaultRet: "0"
+		}
+		.Struct(name) => {
+			let effectiveName = StructTypeName(structs, name)
+			let isC = IsReprCStructName(structs, name)
+			AndroidTypeSpec{
+				cScalar: effectiveName
+				jniType: if isC { "jobject" } else { "jbyteArray" }
+				jniGetField: "GetObjectField"
+				kotlinType: effectiveName
+				kotlinExternal: if isC { effectiveName } else { "ByteArray" }
+				jniDefaultRet: "NULL"
+			}
+		}
+		.Unsupported(_) => AndroidTypeSpec{
+			cScalar: "void*"
+			jniType: "void"
+			jniGetField: "GetObjectField"
+			kotlinType: "Any"
+			kotlinExternal: "Any"
+			jniDefaultRet: "0"
+		}
+	}
+}
+
+fun JoinStrings(items: List[String], sep: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for item in items {
+		if i > 0 {
+			sb.Append(sep)
+		}
+		sb.Append(item)
+		i += 1
+	}
+	sb.Build()
+}
+
+fun CTypeForScalar(bt: BridgeType) -> String {
+	let empty: List[BridgeStruct] = []
+	LookupAndroidTypeSpec(bt, empty).cScalar
+}
+
+fun JniTypeForBridgeType(bt: BridgeType, structs: List[BridgeStruct]) -> String {
+	LookupAndroidTypeSpec(bt, structs).jniType
+}
+
+fun JniInternalClassName(pkgSlash: String, className: String) -> String {
+	let nested = className.Trim().Replace(".", "$")
+	if pkgSlash.Len() > 0 { return pkgSlash + "/" + nested }
+	nested
+}
+
+fun JniClassDescriptor(pkgSlash: String, className: String) -> String {
+	"L" + JniInternalClassName(pkgSlash, className) + ";"
+}
+
+fun StripGenericArgs(s: String) -> String {
+	let sb = StringBuilder.New()
+	var depth = 0
+	var i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'<' {
+			depth += 1
+		} else if b == b'>' {
+			if depth > 0 {
+				depth -= 1
+			}
+		} else if depth == 0 {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build().Trim()
+}
+
+/// Computes a JVM/JNI type signature for a Kotlin/JVM type expression, handling primitives,
+/// primitive & object arrays, nested classes (`Outer.Inner` / `Outer$Inner`), and generic type erasure.
+pub fun JniTypeSignatureForJvm(jvmType: String, pkgSlash: String) -> String {
+	var t = jvmType.Trim()
+	if t.EndsWith("?") {
+		t = t.Slice(0, t.Len() - 1).Trim()
+	}
+	if t.StartsWith("Array<") && t.EndsWith(">") {
+		let inner = t.Slice(6, t.Len() - 1).Trim()
+		let elemSig = match inner {
+			"Byte" => "Ljava/lang/Byte;"
+			"Short" => "Ljava/lang/Short;"
+			"Int" => "Ljava/lang/Integer;"
+			"Long" => "Ljava/lang/Long;"
+			"Float" => "Ljava/lang/Float;"
+			"Double" => "Ljava/lang/Double;"
+			"Boolean" => "Ljava/lang/Boolean;"
+			"Char" => "Ljava/lang/Character;"
+			_ => JniTypeSignatureForJvm(inner, pkgSlash)
+		}
+		return "[" + elemSig
+	}
+	let erased = StripGenericArgs(t)
+	match erased {
+		"Unit" | "Void" => "V"
+		"Boolean" => "Z"
+		"Byte" => "B"
+		"Char" => "C"
+		"Short" => "S"
+		"Int" => "I"
+		"Long" => "J"
+		"Float" => "F"
+		"Double" => "D"
+		"BooleanArray" => "[Z"
+		"ByteArray" => "[B"
+		"CharArray" => "[C"
+		"ShortArray" => "[S"
+		"IntArray" => "[I"
+		"LongArray" => "[J"
+		"FloatArray" => "[F"
+		"DoubleArray" => "[D"
+		"String" => "Ljava/lang/String;"
+		"Any" => "Ljava/lang/Object;"
+		"List" | "MutableList" => "Ljava/util/List;"
+		"Map" | "MutableMap" => "Ljava/util/Map;"
+		"Set" | "MutableSet" => "Ljava/util/Set;"
+		_ => {
+			if erased.StartsWith("java.") || erased.StartsWith("kotlin.") || erased.StartsWith("android.") {
+				return "L" + erased.Replace(".", "/") + ";"
+			}
+			JniClassDescriptor(pkgSlash, erased)
+		}
+	}
+}
+
+fun JniFieldSignatureCore(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	match bt {
+		.Unit => "V"
+		.Bool => "Z"
+		.I8 | .U8 => "B"
+		.I16 | .U16 => "S"
+		.I32 | .U32 => "I"
+		.I64 | .U64 | .ISize | .USize | .RawPtr(_) => "J"
+		.F32 => "F"
+		.F64 => "D"
+		.String => "Ljava/lang/String;"
+		.Bytes => "[B"
+		.Enum(name) => JniClassDescriptor(pkgSlash, EnumTypeName(enums, name))
+		.Struct(name) => JniClassDescriptor(pkgSlash, StructTypeName(structs, name))
+		.Unsupported(_) => "V"
+	}
+}
+
+/// Computes the JNI field signature matching the generated Kotlin `data class` property type.
+/// Resolves struct aliases from `structs`; enum aliases need enum metadata, so prefer
+/// `JniFieldSignatureWithEnums` whenever raw enum names may map to `@AndroidExport(name: ...)`.
+pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	let noEnums: List[BridgeEnum] = []
+	JniFieldSignatureCore(bt, pkgSlash, structs, noEnums)
+}
+
+/// Computes the JNI field signature resolving both struct and enum aliases to effective Kotlin names.
+/// This is the canonical helper for generated field lookups and constructor descriptors.
+pub fun JniFieldSignatureWithEnums(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	JniFieldSignatureCore(bt, pkgSlash, structs, enums)
+}
+
+/// Computes the JNI method descriptor `(paramSigs)retSig` for the generated Kotlin `external fun`.
+pub fun JniMethodSignature(fn: BridgeFunc, pkgSlash: String, structs: List[BridgeStruct]) -> String {
+	let sb = StringBuilder.New()
+	sb.Append("(")
+	for p in fn.params {
+		sb.Append(JniTypeSignatureForJvm(KotlinJniExternalType(p.typ, structs), pkgSlash))
+	}
+	sb.Append(")")
+	sb.Append(JniTypeSignatureForJvm(KotlinJniExternalType(fn.retType, structs), pkgSlash))
+	sb.Build()
+}
+
+fun JniGetFieldFn(bt: BridgeType) -> String {
+	let empty: List[BridgeStruct] = []
+	LookupAndroidTypeSpec(bt, empty).jniGetField
+}
+
+fun KotlinTypeForBridgeType(bt: BridgeType, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	let resolved = ResolveTypeNames(bt, structs, enums)
+	LookupAndroidTypeSpec(resolved, structs).kotlinType
+}
+
+fun KotlinJniExternalType(bt: BridgeType, structs: List[BridgeStruct]) -> String {
+	LookupAndroidTypeSpec(bt, structs).kotlinExternal
+}
+
+fun NeedsKotlinWrapper(fn: BridgeFunc, structs: List[BridgeStruct]) -> Bool {
+	match fn.retType {
+		.Enum(_) => return true
+		.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+		_ => {}
+	}
+	for p in fn.params {
+		match p.typ {
+			.Enum(_) => return true
+			.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+			_ => {}
+		}
+	}
+	false
+}
+
+fun CapitalizeFirstAscii(s: String) -> String {
+	if s.Len() == 0 { return "Call" }
+	let sb = StringBuilder.New()
+	sb.AppendByte(s.ByteAt(0).ToAsciiUpper())
+	if s.Len() > 1 {
+		sb.Append(s.Slice(1, s.Len()))
+	}
+	sb.Build()
+}
+
+fun EffectiveJniMethodName(fn: BridgeFunc, structs: List[BridgeStruct]) -> String {
+	if NeedsKotlinWrapper(fn, structs) {
+		return "native" + CapitalizeFirstAscii(fn.kotlinName)
+	}
+	fn.kotlinName
+}
+
+fun JniDefaultReturnExpr(bt: BridgeType) -> String {
+	let empty: List[BridgeStruct] = []
+	LookupAndroidTypeSpec(bt, empty).jniDefaultRet
+}

@@ -1,0 +1,437 @@
+//! Deterministic Android JNI C glue (`<lib>_jni.c`) function stub and module generator.
+
+import std.strings
+
+// --- C JNI Glue Code Generator ---
+
+fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+	let sb = StringBuilder.New()
+	let jniMethod = EffectiveJniMethodName(fn, structs)
+	let sym = JniFuncSymbol(opts.packageName, opts.className, jniMethod)
+	let jRet = JniTypeForBridgeType(fn.retType, structs)
+	let recvDecl = if opts.useObject { "jclass clazz" } else { "jobject thiz" }
+	let recvName = if opts.useObject { "clazz" } else { "thiz" }
+	let defaultRet = JniDefaultReturnExpr(fn.retType)
+	let retErrStmt = if defaultRet.Len() > 0 { "return " + defaultRet + ";" } else { "return;" }
+
+	sb.Append("JNIEXPORT " + jRet + " JNICALL " + sym + "(JNIEnv* env, " + recvDecl)
+	for p in fn.params {
+		sb.Append(", " + JniTypeForBridgeType(p.typ, structs) + " " + p.name)
+	}
+	sb.Append(") {\n")
+	sb.Append("    (void)env;\n")
+	sb.Append("    (void)" + recvName + ";\n")
+
+	let cleanupLines: List[String] = []
+	let callArgs: List[String] = []
+
+	// Marshal parameters into C variables and track cleanup calls.
+	for p in fn.params {
+		match p.typ {
+			.String => {
+				sb.Append("    if (" + p.name + " == NULL) {\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    const char* c_" + p.name + "_ptr = (*env)->GetStringUTFChars(env, " + p.name + ", NULL);\n")
+				sb.Append("    if (c_" + p.name + "_ptr == NULL) {\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    int64_t c_" + p.name + "_len = (int64_t)(*env)->GetStringUTFLength(env, " + p.name + ");\n")
+				cleanupLines.Push("(*env)->ReleaseStringUTFChars(env, " + p.name + ", c_" + p.name + "_ptr);")
+				callArgs.Push("c_" + p.name + "_ptr")
+				callArgs.Push("c_" + p.name + "_len")
+			}
+			.Bytes => {
+				sb.Append("    if (" + p.name + " == NULL) {\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				sb.Append("    jsize c_" + p.name + "_jlen = (*env)->GetByteArrayLength(env, " + p.name + ");\n")
+				sb.Append("    jbyte* c_" + p.name + "_elems = (*env)->GetByteArrayElements(env, " + p.name + ", NULL);\n")
+				sb.Append("    if (c_" + p.name + "_elems == NULL && c_" + p.name + "_jlen > 0) {\n")
+				for cl in cleanupLines {
+					sb.Append("        " + cl + "\n")
+				}
+				sb.Append("        " + retErrStmt + "\n")
+				sb.Append("    }\n")
+				cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+				callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
+				callArgs.Push("(int64_t)c_" + p.name + "_jlen")
+			}
+			.Struct(name) => {
+				if IsReprCStructName(structs, name) {
+					let stName = StructTypeName(structs, name)
+					sb.Append("    " + stName + " c_" + p.name + ";\n")
+					sb.Append("    memset(&c_" + p.name + ", 0, sizeof(c_" + p.name + "));\n")
+					sb.Append("    if (!lin_jni_unmarshal_" + stName + "(env, " + p.name + ", &c_" + p.name + ")) {\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					callArgs.Push("&c_" + p.name)
+				} else {
+					sb.Append("    if (" + p.name + " == NULL) {\n")
+					sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					sb.Append("    jsize c_" + p.name + "_jlen = (*env)->GetByteArrayLength(env, " + p.name + ");\n")
+					sb.Append("    jbyte* c_" + p.name + "_elems = (*env)->GetByteArrayElements(env, " + p.name + ", NULL);\n")
+					sb.Append("    if (c_" + p.name + "_elems == NULL && c_" + p.name + "_jlen > 0) {\n")
+					for cl in cleanupLines {
+						sb.Append("        " + cl + "\n")
+					}
+					sb.Append("        " + retErrStmt + "\n")
+					sb.Append("    }\n")
+					cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+					callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
+					callArgs.Push("(int64_t)c_" + p.name + "_jlen")
+				}
+			}
+			.Bool => {
+				callArgs.Push("(" + p.name + " == JNI_TRUE)")
+			}
+			.RawPtr(_) => {
+				callArgs.Push("(" + CTypeForField(p.typ, structs, enums) + ")(uintptr_t)" + p.name)
+			}
+			_ => {
+				callArgs.Push("(" + CTypeForField(p.typ, structs, enums) + ")" + p.name)
+			}
+		}
+	}
+
+	let retNeedsOutLen = match fn.retType {
+		.Bytes => true
+		.Struct(name) => !IsReprCStructName(structs, name)
+		_ => false
+	}
+
+	if retNeedsOutLen {
+		sb.Append("    int64_t out_len = 0;\n")
+		callArgs.Push("&out_len")
+	}
+
+	let callExpr = fn.cSymbol + "(" + JoinStrings(callArgs, ", ") + ")"
+
+	match fn.retType {
+		.Unit => {
+			sb.Append("    " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+		}
+		.String => {
+			sb.Append("    const char* c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    if (c_res == NULL) {\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned NULL string\");\n")
+			sb.Append("        return NULL;\n")
+			sb.Append("    }\n")
+			sb.Append("    return (*env)->NewStringUTF(env, c_res);\n")
+		}
+		.Bytes => {
+			sb.Append("    const uint8_t* c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    if (out_len < 0) {\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative byte length\");\n")
+			sb.Append("        return NULL;\n")
+			sb.Append("    }\n")
+			sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
+			sb.Append("    if (j_out == NULL) { return NULL; }\n")
+			sb.Append("    if (c_res != NULL && out_len > 0) {\n")
+			sb.Append("        (*env)->SetByteArrayRegion(env, j_out, 0, (jsize)out_len, (const jbyte*)c_res);\n")
+			sb.Append("    }\n")
+			sb.Append("    return j_out;\n")
+		}
+		.Struct(name) => {
+			if IsReprCStructName(structs, name) {
+				let stName = StructTypeName(structs, name)
+				sb.Append("    " + stName + " c_res = " + callExpr + ";\n")
+				var ci = cleanupLines.Len() - 1
+				for ci >= 0 {
+					sb.Append("    " + cleanupLines[ci] + "\n")
+					ci -= 1
+				}
+				sb.Append("    return lin_jni_marshal_" + stName + "(env, &c_res);\n")
+			} else {
+				sb.Append("    const uint8_t* c_res = " + callExpr + ";\n")
+				var ci = cleanupLines.Len() - 1
+				for ci >= 0 {
+					sb.Append("    " + cleanupLines[ci] + "\n")
+					ci -= 1
+				}
+				sb.Append("    if (out_len < 0) {\n")
+				sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative payload length\");\n")
+				sb.Append("        return NULL;\n")
+				sb.Append("    }\n")
+				sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
+				sb.Append("    if (j_out == NULL) { return NULL; }\n")
+				sb.Append("    if (c_res != NULL && out_len > 0) {\n")
+				sb.Append("        (*env)->SetByteArrayRegion(env, j_out, 0, (jsize)out_len, (const jbyte*)c_res);\n")
+				sb.Append("    }\n")
+				sb.Append("    return j_out;\n")
+			}
+		}
+		.Bool => {
+			sb.Append("    bool c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return c_res ? JNI_TRUE : JNI_FALSE;\n")
+		}
+		.RawPtr(_) => {
+			sb.Append("    " + CTypeForField(fn.retType, structs, enums) + " c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return (jlong)(uintptr_t)c_res;\n")
+		}
+		_ => {
+			sb.Append("    " + CTypeForField(fn.retType, structs, enums) + " c_res = " + callExpr + ";\n")
+			var ci = cleanupLines.Len() - 1
+			for ci >= 0 {
+				sb.Append("    " + cleanupLines[ci] + "\n")
+				ci -= 1
+			}
+			sb.Append("    return (" + jRet + ")c_res;\n")
+		}
+	}
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Generates deterministic C JNI glue source (`<lib>_jni.c`) from a `BridgeModel`.
+pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
+	let enums = CopyAndSortEnums(model.enums)
+	let structs = CopyAndSortStructs(model.structs)
+	let funcs = CopyAndSortFuncs(model.functions)
+	let pkgSlash = opts.packageName.Trim().Replace(".", "/")
+	let jniVer = if opts.jniVersion.Trim().Len() > 0 { opts.jniVersion.Trim() } else { "JNI_VERSION_1_6" }
+
+	let sb = StringBuilder.New()
+	if opts.emitBanner {
+		sb.Append("// Code generated by lin-community/android-bridge. DO NOT EDIT.\n\n")
+	}
+	sb.Append("#include <jni.h>\n")
+	sb.Append("#include <stdbool.h>\n")
+	sb.Append("#include <stddef.h>\n")
+	sb.Append("#include <stdint.h>\n")
+	sb.Append("#include <stdlib.h>\n")
+	sb.Append("#include <string.h>\n\n")
+
+	sb.Append("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
+
+	// Exception helpers
+	sb.Append("static void lin_jni_throw_exception(JNIEnv* env, const char* class_name, const char* message) {\n")
+	sb.Append("    if (env == NULL || (*env)->ExceptionCheck(env)) {\n")
+	sb.Append("        return;\n")
+	sb.Append("    }\n")
+	sb.Append("    jclass exc = (*env)->FindClass(env, class_name);\n")
+	sb.Append("    if (exc != NULL) {\n")
+	sb.Append("        (*env)->ThrowNew(env, exc, message != NULL ? message : \"Lin native error\");\n")
+	sb.Append("        (*env)->DeleteLocalRef(env, exc);\n")
+	sb.Append("    }\n")
+	sb.Append("}\n\n")
+
+	sb.Append("static void lin_jni_throw_runtime_exception(JNIEnv* env, const char* message) {\n")
+	sb.Append("    lin_jni_throw_exception(env, \"java/lang/RuntimeException\", message);\n")
+	sb.Append("}\n\n")
+
+	sb.Append("static void lin_jni_throw_illegal_argument(JNIEnv* env, const char* message) {\n")
+	sb.Append("    lin_jni_throw_exception(env, \"java/lang/IllegalArgumentException\", message);\n")
+	sb.Append("}\n\n")
+
+	// C enum typedefs
+	for en in enums {
+		sb.Append("typedef " + CBaseTypeForEnum(en.baseType) + " " + en.kotlinName + ";\n")
+		for vr in en.variants {
+			sb.Append("#define " + en.kotlinName + "_" + vr.name + " ((" + en.kotlinName + ")" + vr.rawValue.ToString() + ")\n")
+		}
+		sb.Append("\n")
+	}
+
+	// C struct typedefs (forward-declared, then defined in topological dependency order for @ReprC structs)
+	var reprCStructs: List[BridgeStruct] = []
+	let reprCStructNames: Set[String] = []
+	for st in structs {
+		if st.isReprC {
+			reprCStructs.Push(st)
+			reprCStructNames.Add(st.kotlinName)
+		}
+	}
+	for st in reprCStructs {
+		sb.Append("typedef struct " + st.kotlinName + " " + st.kotlinName + ";\n")
+	}
+	if reprCStructs.Len() > 0 {
+		sb.Append("\n")
+	}
+	let emittedStructs: Set[String] = []
+	var orderedStructs: List[BridgeStruct] = []
+	var structPass = 0
+	for structPass < reprCStructs.Len() + 1 {
+		for st in reprCStructs {
+			if emittedStructs.Has(st.kotlinName) { continue }
+			var ready = true
+			for fld in st.fields {
+				match fld.typ {
+					.Struct(depRaw) => {
+						let depName = StructTypeName(structs, depRaw)
+						if depName != st.kotlinName && reprCStructNames.Has(depName) && !emittedStructs.Has(depName) {
+							ready = false
+						}
+					}
+					_ => {}
+				}
+			}
+			if ready {
+				emittedStructs.Add(st.kotlinName)
+				orderedStructs.Push(st)
+			}
+		}
+		structPass += 1
+	}
+	for st in reprCStructs {
+		if !emittedStructs.Has(st.kotlinName) {
+			emittedStructs.Add(st.kotlinName)
+			orderedStructs.Push(st)
+		}
+	}
+	for st in orderedStructs {
+		sb.Append("struct " + st.kotlinName + " {\n")
+		for fld in st.fields {
+			sb.Append("    " + CTypeForField(fld.typ, structs, enums) + " " + fld.name + ";\n")
+		}
+		if st.fields.Len() == 0 {
+			sb.Append("    uint8_t _lin_unused;\n")
+		}
+		sb.Append("};\n\n")
+	}
+
+	// Lin @Export extern prototypes
+	if funcs.Len() > 0 {
+		sb.Append("/* Lin C-ABI @Export symbols */\n")
+		for fn in funcs {
+			sb.Append(RenderLinExternPrototype(fn, structs, enums) + "\n")
+		}
+		sb.Append("\n")
+	}
+
+	// Struct marshaling helpers for exported @ReprC structs and all nested struct/enum fields.
+	let neededStructs: Set[String] = []
+	let neededEnums: Set[String] = []
+	let workStructs: List[String] = []
+	for fn in funcs {
+		match fn.retType {
+			.Struct(name) => if IsReprCStructName(structs, name) {
+				let cname = StructTypeName(structs, name)
+				if !neededStructs.Has(cname) {
+					neededStructs.Add(cname)
+					workStructs.Push(cname)
+				}
+			}
+			_ => {}
+		}
+		for p in fn.params {
+			match p.typ {
+				.Struct(name) => if IsReprCStructName(structs, name) {
+					let cname = StructTypeName(structs, name)
+					if !neededStructs.Has(cname) {
+						neededStructs.Add(cname)
+						workStructs.Push(cname)
+					}
+				}
+				_ => {}
+			}
+		}
+	}
+	var wi = 0
+	for wi < workStructs.Len() {
+		let curName = workStructs[wi]
+		match LookupStruct(structs, curName) {
+			.Some(curSt) => {
+				for fld in curSt.fields {
+					match fld.typ {
+						.Struct(childRaw) => {
+							if IsReprCStructName(structs, childRaw) {
+								let childName = StructTypeName(structs, childRaw)
+								if !neededStructs.Has(childName) {
+									neededStructs.Add(childName)
+									workStructs.Push(childName)
+								}
+							}
+						}
+						.Enum(enRaw) => neededEnums.Add(EnumTypeName(enums, enRaw))
+						_ => {}
+					}
+				}
+			}
+			.None => {}
+		}
+		wi += 1
+	}
+	if neededStructs.Len() > 0 {
+		for st in orderedStructs {
+			if neededStructs.Has(st.kotlinName) {
+				sb.Append("static bool lin_jni_unmarshal_" + st.kotlinName + "(JNIEnv* env, jobject obj, " + st.kotlinName + "* out);\n")
+				sb.Append("static jobject lin_jni_marshal_" + st.kotlinName + "(JNIEnv* env, const " + st.kotlinName + "* val);\n")
+			}
+		}
+		sb.Append("\n")
+	}
+	for en in enums {
+		if neededEnums.Has(en.kotlinName) {
+			sb.Append(RenderJniEnumHelpers(en, pkgSlash) + "\n")
+		}
+	}
+	for st in orderedStructs {
+		if neededStructs.Has(st.kotlinName) {
+			sb.Append(RenderJniStructHelpers(st, pkgSlash, structs, enums) + "\n")
+		}
+	}
+
+	// JNI_OnLoad
+	sb.Append("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {\n")
+	sb.Append("    (void)reserved;\n")
+	sb.Append("    JNIEnv* env = NULL;\n")
+	sb.Append("    if (vm == NULL || (*vm)->GetEnv(vm, (void**)&env, " + jniVer + ") != JNI_OK) {\n")
+	sb.Append("        return JNI_ERR;\n")
+	sb.Append("    }\n")
+	sb.Append("    return " + jniVer + ";\n")
+	sb.Append("}\n")
+
+	// JNI function stubs
+	for fn in funcs {
+		sb.Append("\n")
+		sb.Append(RenderJniFunctionStub(fn, opts, structs, enums))
+	}
+
+	sb.Append("\n#ifdef __cplusplus\n}\n#endif\n")
+	sb.Build()
+}

@@ -25,6 +25,7 @@ High-level Android JNI/Kotlin bridge generation API and `std.gen` (`phase = "sem
 - `pub fun RunCliWithOptions(defaultOpts: Options) -> I64` — Entrypoint helper for `lin.toml` `[[generators]]` (`phase = "sem"`) with custom default `Options`.
 - `pub fun RunCli() -> I64` — Standard `pub fun Main() -> I64 { android_bridge.RunCli() }` entrypoint for `lin.toml` `[[generators]]`.
 - `pub fun RunGenerator() -> I64` — Alias for `RunCli()` matching `lin-community` `std.gen` generator conventions.
+- `pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String` — Generates deterministic C JNI glue source (`<lib>_jni.c`) from a `BridgeModel`.
 - `pub fun JniMangleIdent(ident: String) -> String` — Mangles a single JNI identifier segment according to the JNI Specification:
 - `pub fun JniFuncSymbol(packageName: String, className: String, methodName: String) -> String` — Computes the full JNI C function symbol `Java_<pkg>_<Class>_<method>` with proper JNI mangling.
 - `pub fun IsKotlinKeyword(ident: String) -> Bool` — Returns `true` if `ident` is a Kotlin hard keyword requiring backtick escaping.
@@ -33,7 +34,6 @@ High-level Android JNI/Kotlin bridge generation API and `std.gen` (`phase = "sem
 - `pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct]) -> String` — Computes the JNI field signature matching the generated Kotlin `data class` property type.
 - `pub fun JniFieldSignatureWithEnums(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String` — Computes the JNI field signature resolving both struct and enum aliases to effective Kotlin names.
 - `pub fun JniMethodSignature(fn: BridgeFunc, pkgSlash: String, structs: List[BridgeStruct]) -> String` — Computes the JNI method descriptor `(paramSigs)retSig` for the generated Kotlin `external fun`.
-- `pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String` — Generates deterministic C JNI glue source (`<lib>_jni.c`) from a `BridgeModel`.
 - `pub fun GenerateKotlin(model: BridgeModel, opts: Options) -> String` — Generates an idiomatic Kotlin wrapper (`<Class>.kt`) loading `libName` and exposing typed methods & data classes.
 - `pub struct AndroidExport { pub name: String pub doc: String }` — Marks a struct, enum, or function for Android JNI/Kotlin bridge generation,
 - `pub struct AndroidSkip {}` — Excludes a struct, enum, function, or struct field from Android JNI/Kotlin bridge generation.
