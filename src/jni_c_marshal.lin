@@ -5,7 +5,7 @@ import std.strings
 // --- C JNI Glue Marshaling Helpers ---
 
 fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(96 + fn.params.Len() * 32)
 	let retC = match fn.retType {
 		.String => "const char*"
 		.Bytes => "const uint8_t*"
@@ -16,7 +16,11 @@ fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct], enums:
 		}
 		_ => CTypeForField(fn.retType, structs, enums)
 	}
-	sb.Append("extern " + retC + " " + fn.cSymbol + "(")
+	sb.Append("extern ")
+	sb.Append(retC)
+	sb.Append(" ")
+	sb.Append(fn.cSymbol)
+	sb.Append("(")
 	var first = true
 	for p in fn.params {
 		if !first {
@@ -24,16 +28,39 @@ fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct], enums:
 		}
 		first = false
 		match p.typ {
-			.String => sb.Append("const char* " + p.name + "_ptr, int64_t " + p.name + "_len")
-			.Bytes => sb.Append("const uint8_t* " + p.name + "_ptr, int64_t " + p.name + "_len")
+			.String => {
+				sb.Append("const char* ")
+				sb.Append(p.name)
+				sb.Append("_ptr, int64_t ")
+				sb.Append(p.name)
+				sb.Append("_len")
+			}
+			.Bytes => {
+				sb.Append("const uint8_t* ")
+				sb.Append(p.name)
+				sb.Append("_ptr, int64_t ")
+				sb.Append(p.name)
+				sb.Append("_len")
+			}
 			.Struct(name) => {
 				if IsReprCStructName(structs, name) {
-					sb.Append("const " + StructTypeName(structs, name) + "* " + p.name)
+					sb.Append("const ")
+					sb.Append(StructTypeName(structs, name))
+					sb.Append("* ")
+					sb.Append(p.name)
 				} else {
-					sb.Append("const uint8_t* " + p.name + "_ptr, int64_t " + p.name + "_len")
+					sb.Append("const uint8_t* ")
+					sb.Append(p.name)
+					sb.Append("_ptr, int64_t ")
+					sb.Append(p.name)
+					sb.Append("_len")
 				}
 			}
-			_ => sb.Append(CTypeForField(p.typ, structs, enums) + " " + p.name)
+			_ => {
+				sb.Append(CTypeForField(p.typ, structs, enums))
+				sb.Append(" ")
+				sb.Append(p.name)
+			}
 		}
 	}
 	let needsOutLen = match fn.retType {
