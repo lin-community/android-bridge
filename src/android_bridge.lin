@@ -43,11 +43,11 @@ pub fun GenerateFromSource(fileName: String, src: String, opts: Options) -> Gene
 	GenerateFromModel(model, opts)
 }
 
-/// Packages generated C JNI glue, Kotlin wrapper, and source-mapped diagnostics into a `std.gen.GenOutput`.
+/// Packages generated C JNI glue, Kotlin wrapper, and source-mapped diagnostics into a `std.gen.Output`.
 /// When `bundle.model.HasErrors()` is true, diagnostics are emitted and no output files are registered.
-pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.GenOutput {
+pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.Output {
 	let bundle = Generate(snap, opts)
-	var out = gen.GenOutput.New()
+	var out = gen.Output.New()
 	for d in bundle.model.diagnostics {
 		if d.severity == .Error {
 			out.Error(d.file, d.line, d.message)
@@ -55,7 +55,9 @@ pub fun BuildGenOutput(snap: gen.Snapshot, opts: Options) -> gen.GenOutput {
 			out.Warning(d.file, d.line, d.message)
 		}
 	}
-	if bundle.model.HasErrors() { return out }
+	if bundle.model.HasErrors() {
+		return out
+	}
 	out.AddFile(bundle.cFileName, bundle.jniC)
 	out.AddFile(bundle.kotlinFileName, bundle.kotlin)
 	out
@@ -73,47 +75,56 @@ fun AndroidEmitProfile() -> bridge_core.EmitProfile {
 }
 
 fun AndroidCliBindings() -> List[bridge_core.CliBinding] {
-	[bridge_core.CliBinding{
-		key: "package"
-		flag: "--package"
-		envName: "LIN_ANDROID_PACKAGE"
-		kind: .StringValue
-	}, bridge_core.CliBinding{
-		key: "class"
-		flag: "--class"
-		envName: "LIN_ANDROID_CLASS"
-		kind: .StringValue
-	}, bridge_core.CliBinding{
-		key: "lib"
-		flag: "--lib"
-		envName: "LIN_ANDROID_LIB"
-		kind: .StringValue
-	}, bridge_core.CliBinding{
-		key: "c_out"
-		flag: "--c-out"
-		envName: "LIN_ANDROID_C_OUT"
-		kind: .StringValue
-	}, bridge_core.CliBinding{
-		key: "kt_out"
-		flag: "--kt-out"
-		envName: "LIN_ANDROID_KT_OUT"
-		kind: .StringValue
-	}, bridge_core.CliBinding{
-		key: "use_object"
-		flag: ""
-		envName: "LIN_ANDROID_USE_OBJECT"
-		kind: .BoolValue
-	}, bridge_core.CliBinding{
-		key: "use_object"
-		flag: "--class-wrapper"
-		envName: ""
-		kind: .SetFalse
-	}, bridge_core.CliBinding{
-		key: "emit_banner"
-		flag: "--no-banner"
-		envName: ""
-		kind: .SetFalse
-	}]
+	[
+		bridge_core.CliBinding{
+			key: "package"
+			flag: "--package"
+			envName: "LIN_ANDROID_PACKAGE"
+			kind: .StringValue
+		},
+		bridge_core.CliBinding{
+			key: "class"
+			flag: "--class"
+			envName: "LIN_ANDROID_CLASS"
+			kind: .StringValue
+		},
+		bridge_core.CliBinding{
+			key: "lib"
+			flag: "--lib"
+			envName: "LIN_ANDROID_LIB"
+			kind: .StringValue
+		},
+		bridge_core.CliBinding{
+			key: "c_out"
+			flag: "--c-out"
+			envName: "LIN_ANDROID_C_OUT"
+			kind: .StringValue
+		},
+		bridge_core.CliBinding{
+			key: "kt_out"
+			flag: "--kt-out"
+			envName: "LIN_ANDROID_KT_OUT"
+			kind: .StringValue
+		},
+		bridge_core.CliBinding{
+			key: "use_object"
+			flag: ""
+			envName: "LIN_ANDROID_USE_OBJECT"
+			kind: .BoolValue
+		},
+		bridge_core.CliBinding{
+			key: "use_object"
+			flag: "--class-wrapper"
+			envName: ""
+			kind: .SetFalse
+		},
+		bridge_core.CliBinding{
+			key: "emit_banner"
+			flag: "--no-banner"
+			envName: ""
+			kind: .SetFalse
+		},
+	]
 }
 
 fun ApplyScanToOptions(baseOpts: Options, scan: bridge_core.CliScan) -> Options {
@@ -142,10 +153,10 @@ fun ApplyScanToOptions(baseOpts: Options, scan: bridge_core.CliScan) -> Options 
 	opts
 }
 
-/// Executes the Android bridge generator against an explicit `std.gen.GenInput` context,
+/// Executes the Android bridge generator against an explicit `std.gen.Input` context,
 /// writing generated files, cleaning stale files, and emitting source-mapped diagnostics.
-pub fun RunInput(inp: gen.GenInput, opts: Options) -> I64 {
-	bridge_core.RunInputChecked(inp, AndroidEmitProfile(), (snap) => BuildGenOutput(snap, opts))
+pub fun RunInput(inp: gen.Input, opts: Options) -> I64 {
+	bridge_core.RunInputChecked(inp, AndroidEmitProfile(), snap => BuildGenOutput(snap, opts))
 }
 
 struct CliConfig {
@@ -166,7 +177,11 @@ fun ApplyEnvAndArgsOverrides(baseOpts: Options, args: List[String]) -> CliConfig
 /// Entrypoint helper for `lin.toml` `[[generators]]` (`phase = "sem"`) with custom default `Options`.
 /// Honors `LIN_GEN_*` compiler environment variables, `LIN_ANDROID_*` overrides, and standalone CLI flags.
 pub fun RunCliWithOptions(defaultOpts: Options) -> I64 {
-	bridge_core.RunGeneratorCli(AndroidCliBindings(), AndroidEmitProfile(), (snap, scan) => BuildGenOutput(snap, ApplyScanToOptions(defaultOpts, scan)))
+	bridge_core.RunGeneratorCli(
+		AndroidCliBindings(),
+		AndroidEmitProfile(),
+		(snap, scan) => BuildGenOutput(snap, ApplyScanToOptions(defaultOpts, scan)),
+	)
 }
 
 /// Standard `pub fun Main() -> I64 { android_bridge.RunCli() }` entrypoint for `lin.toml` `[[generators]]`.

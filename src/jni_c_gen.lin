@@ -4,15 +4,28 @@ import std.strings
 
 // --- C JNI Glue Code Generator ---
 
-fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+fun RenderJniFunctionStub(
+	fn: BridgeFunc,
+	opts: Options,
+	structs: List[BridgeStruct],
+	enums: List[BridgeEnum],
+) -> String {
 	let sb = StringBuilder.New()
 	let jniMethod = EffectiveJniMethodName(fn, structs)
 	let sym = JniFuncSymbol(opts.packageName, opts.className, jniMethod)
 	let jRet = JniTypeForBridgeType(fn.retType, structs)
-	let recvDecl = if opts.useObject { "jclass clazz" } else { "jobject thiz" }
+	let recvDecl = if opts.useObject {
+		"jclass clazz"
+	} else {
+		"jobject thiz"
+	}
 	let recvName = if opts.useObject { "clazz" } else { "thiz" }
 	let defaultRet = JniDefaultReturnExpr(fn.retType)
-	let retErrStmt = if defaultRet.Len() > 0 { "return " + defaultRet + ";" } else { "return;" }
+	let retErrStmt = if defaultRet.Len() > 0 {
+		"return " + defaultRet + ";"
+	} else {
+		"return;"
+	}
 
 	sb.Append("JNIEXPORT " + jRet + " JNICALL " + sym + "(JNIEnv* env, " + recvDecl)
 	for p in fn.params {
@@ -30,7 +43,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 		match p.typ {
 			.String => {
 				sb.Append("    if (" + p.name + " == NULL) {\n")
-				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" +
+					EscapeCString(p.name) + "' must not be null\");\n")
 				for cl in cleanupLines {
 					sb.Append("        " + cl + "\n")
 				}
@@ -50,7 +64,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 			}
 			.Bytes => {
 				sb.Append("    if (" + p.name + " == NULL) {\n")
-				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+				sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" +
+					EscapeCString(p.name) + "' must not be null\");\n")
 				for cl in cleanupLines {
 					sb.Append("        " + cl + "\n")
 				}
@@ -64,7 +79,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 				}
 				sb.Append("        " + retErrStmt + "\n")
 				sb.Append("    }\n")
-				cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+				cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " +
+					p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
 				callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
 				callArgs.Push("(int64_t)c_" + p.name + "_jlen")
 			}
@@ -82,7 +98,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 					callArgs.Push("&c_" + p.name)
 				} else {
 					sb.Append("    if (" + p.name + " == NULL) {\n")
-					sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" + EscapeCString(p.name) + "' must not be null\");\n")
+					sb.Append("        lin_jni_throw_illegal_argument(env, \"Parameter '" +
+						EscapeCString(p.name) + "' must not be null\");\n")
 					for cl in cleanupLines {
 						sb.Append("        " + cl + "\n")
 					}
@@ -96,7 +113,9 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 					}
 					sb.Append("        " + retErrStmt + "\n")
 					sb.Append("    }\n")
-					cleanupLines.Push("if (c_" + p.name + "_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name + ", c_" + p.name + "_elems, JNI_ABORT); }")
+					cleanupLines.Push("if (c_" + p.name +
+						"_elems != NULL) { (*env)->ReleaseByteArrayElements(env, " + p.name +
+						", c_" + p.name + "_elems, JNI_ABORT); }")
 					callArgs.Push("(const uint8_t*)c_" + p.name + "_elems")
 					callArgs.Push("(int64_t)c_" + p.name + "_jlen")
 				}
@@ -143,7 +162,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 				ci -= 1
 			}
 			sb.Append("    if (c_res == NULL) {\n")
-			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned NULL string\");\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) +
+				" returned NULL string\");\n")
 			sb.Append("        return NULL;\n")
 			sb.Append("    }\n")
 			sb.Append("    return (*env)->NewStringUTF(env, c_res);\n")
@@ -156,7 +176,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 				ci -= 1
 			}
 			sb.Append("    if (out_len < 0) {\n")
-			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative byte length\");\n")
+			sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) +
+				" returned negative byte length\");\n")
 			sb.Append("        return NULL;\n")
 			sb.Append("    }\n")
 			sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
@@ -184,7 +205,8 @@ fun RenderJniFunctionStub(fn: BridgeFunc, opts: Options, structs: List[BridgeStr
 					ci -= 1
 				}
 				sb.Append("    if (out_len < 0) {\n")
-				sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) + " returned negative payload length\");\n")
+				sb.Append("        lin_jni_throw_runtime_exception(env, \"" + EscapeCString(fn.cSymbol) +
+					" returned negative payload length\");\n")
 				sb.Append("        return NULL;\n")
 				sb.Append("    }\n")
 				sb.Append("    jbyteArray j_out = (*env)->NewByteArray(env, (jsize)out_len);\n")
@@ -233,7 +255,11 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	let structs = CopyAndSortStructs(model.structs)
 	let funcs = CopyAndSortFuncs(model.functions)
 	let pkgSlash = opts.packageName.Trim().Replace(".", "/")
-	let jniVer = if opts.jniVersion.Trim().Len() > 0 { opts.jniVersion.Trim() } else { "JNI_VERSION_1_6" }
+	let jniVer = if opts.jniVersion.Trim().Len() > 0 {
+		opts.jniVersion.Trim()
+	} else {
+		"JNI_VERSION_1_6"
+	}
 
 	let sb = StringBuilder.New()
 	if opts.emitBanner {
@@ -246,7 +272,7 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	sb.Append("#include <stdlib.h>\n")
 	sb.Append("#include <string.h>\n\n")
 
-	sb.Append("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n")
+	sb.Append(#"#ifdef __cplusplus\#nextern "C" {\#n#endif\#n\#n"#)
 
 	// Exception helpers
 	sb.Append("static void lin_jni_throw_exception(JNIEnv* env, const char* class_name, const char* message) {\n")
@@ -255,17 +281,17 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	sb.Append("    }\n")
 	sb.Append("    jclass exc = (*env)->FindClass(env, class_name);\n")
 	sb.Append("    if (exc != NULL) {\n")
-	sb.Append("        (*env)->ThrowNew(env, exc, message != NULL ? message : \"Lin native error\");\n")
+	sb.Append(#"        (*env)->ThrowNew(env, exc, message != NULL ? message : "Lin native error");\#n"#)
 	sb.Append("        (*env)->DeleteLocalRef(env, exc);\n")
 	sb.Append("    }\n")
 	sb.Append("}\n\n")
 
 	sb.Append("static void lin_jni_throw_runtime_exception(JNIEnv* env, const char* message) {\n")
-	sb.Append("    lin_jni_throw_exception(env, \"java/lang/RuntimeException\", message);\n")
+	sb.Append(#"    lin_jni_throw_exception(env, "java/lang/RuntimeException", message);\#n"#)
 	sb.Append("}\n\n")
 
 	sb.Append("static void lin_jni_throw_illegal_argument(JNIEnv* env, const char* message) {\n")
-	sb.Append("    lin_jni_throw_exception(env, \"java/lang/IllegalArgumentException\", message);\n")
+	sb.Append(#"    lin_jni_throw_exception(env, "java/lang/IllegalArgumentException", message);\#n"#)
 	sb.Append("}\n\n")
 
 	// C enum typedefs
@@ -278,7 +304,7 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	}
 
 	// C struct typedefs (forward-declared, then defined in topological dependency order for @ReprC structs)
-	var reprCStructs: List[BridgeStruct] = []
+	let reprCStructs: List[BridgeStruct] = []
 	let reprCStructNames: Set[String] = []
 	for st in structs {
 		if st.isReprC {
@@ -293,17 +319,20 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 		sb.Append("\n")
 	}
 	let emittedStructs: Set[String] = []
-	var orderedStructs: List[BridgeStruct] = []
+	let orderedStructs: List[BridgeStruct] = []
 	var structPass = 0
 	for structPass < reprCStructs.Len() + 1 {
 		for st in reprCStructs {
-			if emittedStructs.Has(st.kotlinName) { continue }
+			if emittedStructs.Has(st.kotlinName) {
+				continue
+			}
 			var ready = true
 			for fld in st.fields {
 				match fld.typ {
 					.Struct(depRaw) => {
 						let depName = StructTypeName(structs, depRaw)
-						if depName != st.kotlinName && reprCStructNames.Has(depName) && !emittedStructs.Has(depName) {
+						if depName != st.kotlinName && reprCStructNames.Has(depName) &&
+								!emittedStructs.Has(depName) {
 							ready = false
 						}
 					}
@@ -399,7 +428,8 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	if neededStructs.Len() > 0 {
 		for st in orderedStructs {
 			if neededStructs.Has(st.kotlinName) {
-				sb.Append("static bool lin_jni_unmarshal_" + st.kotlinName + "(JNIEnv* env, jobject obj, " + st.kotlinName + "* out);\n")
+				sb.Append("static bool lin_jni_unmarshal_" + st.kotlinName +
+					"(JNIEnv* env, jobject obj, " + st.kotlinName + "* out);\n")
 				sb.Append("static jobject lin_jni_marshal_" + st.kotlinName + "(JNIEnv* env, const " + st.kotlinName + "* val);\n")
 			}
 		}

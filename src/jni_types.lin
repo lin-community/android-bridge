@@ -6,7 +6,9 @@ import std.strings
 
 fun LookupStruct(structs: List[BridgeStruct], name: String) -> ?BridgeStruct {
 	for st in structs {
-		if st.kotlinName == name || st.name == name { return .Some(st) }
+		if st.kotlinName == name || st.name == name {
+			return .Some(st)
+		}
 	}
 	.None
 }
@@ -29,7 +31,9 @@ fun StructTypeName(structs: List[BridgeStruct], name: String) -> String {
 /// Resolves an enum reference to the exact C/Kotlin type name emitted for it.
 fun EnumTypeName(enums: List[BridgeEnum], name: String) -> String {
 	for en in enums {
-		if en.kotlinName == name || en.name == name { return en.kotlinName }
+		if en.kotlinName == name || en.name == name {
+			return en.kotlinName
+		}
 	}
 	name
 }
@@ -276,7 +280,9 @@ fun JniTypeForBridgeType(bt: BridgeType, structs: List[BridgeStruct]) -> String 
 
 fun JniInternalClassName(pkgSlash: String, className: String) -> String {
 	let nested = className.Trim().Replace(".", "$")
-	if pkgSlash.Len() > 0 { return pkgSlash + "/" + nested }
+	if pkgSlash.Len() > 0 {
+		return pkgSlash + "/" + nested
+	}
 	nested
 }
 
@@ -359,7 +365,12 @@ pub fun JniTypeSignatureForJvm(jvmType: String, pkgSlash: String) -> String {
 	}
 }
 
-fun JniFieldSignatureCore(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+fun JniFieldSignatureCore(
+	bt: BridgeType,
+	pkgSlash: String,
+	structs: List[BridgeStruct],
+	enums: List[BridgeEnum],
+) -> String {
 	match bt {
 		.Unit => "V"
 		.Bool => "Z"
@@ -387,7 +398,12 @@ pub fun JniFieldSignature(bt: BridgeType, pkgSlash: String, structs: List[Bridge
 
 /// Computes the JNI field signature resolving both struct and enum aliases to effective Kotlin names.
 /// This is the canonical helper for generated field lookups and constructor descriptors.
-pub fun JniFieldSignatureWithEnums(bt: BridgeType, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+pub fun JniFieldSignatureWithEnums(
+	bt: BridgeType,
+	pkgSlash: String,
+	structs: List[BridgeStruct],
+	enums: List[BridgeEnum],
+) -> String {
 	JniFieldSignatureCore(bt, pkgSlash, structs, enums)
 }
 
@@ -420,13 +436,17 @@ fun KotlinJniExternalType(bt: BridgeType, structs: List[BridgeStruct]) -> String
 fun NeedsKotlinWrapper(fn: BridgeFunc, structs: List[BridgeStruct]) -> Bool {
 	match fn.retType {
 		.Enum(_) => return true
-		.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+		.Struct(name) => if !IsReprCStructName(structs, name) {
+			return true
+		}
 		_ => {}
 	}
 	for p in fn.params {
 		match p.typ {
 			.Enum(_) => return true
-			.Struct(name) => if !IsReprCStructName(structs, name) { return true }
+			.Struct(name) => if !IsReprCStructName(structs, name) {
+				return true
+			}
 			_ => {}
 		}
 	}
@@ -434,7 +454,9 @@ fun NeedsKotlinWrapper(fn: BridgeFunc, structs: List[BridgeStruct]) -> Bool {
 }
 
 fun CapitalizeFirstAscii(s: String) -> String {
-	if s.Len() == 0 { return "Call" }
+	if s.Len() == 0 {
+		return "Call"
+	}
 	let sb = StringBuilder.New()
 	sb.AppendByte(s.ByteAt(0).ToAsciiUpper())
 	if s.Len() > 1 {

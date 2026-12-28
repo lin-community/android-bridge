@@ -29,8 +29,7 @@ fun SampleAddFn(a: I64, b: I64) -> I64 {
 }
 
 @AndroidSkip
-fun SampleInternalHook() {
-}
+fun SampleInternalHook() {}
 
 fun MakeAttr(name: String, args: List[gen.AttrArgInfo]) -> gen.AttrInfo {
 	gen.AttrInfo{
@@ -50,17 +49,18 @@ fun MakeNamedArg(name: String, val: String) -> gen.AttrArgInfo {
 }
 
 fun ReadU16LE(b: String, off: I64) -> I64 {
-	b.ByteAt(off) as I64 | b.ByteAt(off + 1) as I64 << 8
+	(b.ByteAt(off) as I64) | ((b.ByteAt(off + 1) as I64) << 8)
 }
 
 fun ReadU32LE(b: String, off: I64) -> I64 {
-	b.ByteAt(off) as I64 | b.ByteAt(off + 1) as I64 << 8 | b.ByteAt(off + 2) as I64 << 16 | b.ByteAt(off + 3) as I64 << 24
+	(b.ByteAt(off) as I64) | ((b.ByteAt(off + 1) as I64) << 8) |
+		((b.ByteAt(off + 2) as I64) << 16) | ((b.ByteAt(off + 3) as I64) << 24)
 }
 
 fun ReadU64LE(b: String, off: I64) -> I64 {
 	let lo = ReadU32LE(b, off)
 	let hi = ReadU32LE(b, off + 4)
-	lo | hi << 32
+	lo | (hi << 32)
 }
 
 fun RunProcessCapture(program: String, args: List[String]) -> process.Output {
@@ -88,22 +88,36 @@ fun FindLocalLinBinary() -> String {
 	let isWin = os.HostOs() == "windows"
 	let binName = if isWin { "lin.exe" } else { "lin" }
 	let envBin = os.Env("LIN_BIN").Trim()
-	if envBin.Len() > 0 && fs.Exists(envBin) { return envBin }
+	if envBin.Len() > 0 && fs.Exists(envBin) {
+		return envBin
+	}
 	let linHome = os.Env("LIN_HOME").Trim()
 	if linHome.Len() > 0 {
 		let p = linHome + "/bin/" + binName
-		if fs.Exists(p) { return p }
+		if fs.Exists(p) {
+			return p
+		}
 		let p2 = linHome + "/.lin/bin/" + binName
-		if fs.Exists(p2) { return p2 }
+		if fs.Exists(p2) {
+			return p2
+		}
 	}
-	if fs.Exists("./lin/.lin/bin/" + binName) { return "./lin/.lin/bin/" + binName }
+	if fs.Exists("./lin/.lin/bin/" + binName) {
+		return "./lin/.lin/bin/" + binName
+	}
 	if fs.Exists("../lin/.lin/bin/" + binName) {
 		return "../lin/.lin/bin/" + binName
 	}
-	let home = if isWin { os.Env("USERPROFILE").Trim() } else { os.Env("HOME").Trim() }
+	let home = if isWin {
+		os.Env("USERPROFILE").Trim()
+	} else {
+		os.Env("HOME").Trim()
+	}
 	if home.Len() > 0 {
 		let hp = home + "/.lin/bin/" + binName
-		if fs.Exists(hp) { return hp }
+		if fs.Exists(hp) {
+			return hp
+		}
 	}
 	""
 }
@@ -113,85 +127,91 @@ fun CompilerAvailable(name: String) -> Bool {
 }
 
 fun FindCCompiler() -> String {
-	if CompilerAvailable("cc") { return "cc" }
-	if CompilerAvailable("clang") { return "clang" }
-	if CompilerAvailable("gcc") { return "gcc" }
+	if CompilerAvailable("cc") {
+		return "cc"
+	}
+	if CompilerAvailable("clang") {
+		return "clang"
+	}
+	if CompilerAvailable("gcc") {
+		return "gcc"
+	}
 	""
 }
 
 fun MinimalJniHeaderStub() -> String {
 	"""
-		#ifndef LIN_TEST_JNI_H
-		#define LIN_TEST_JNI_H
-		#include <stddef.h>
-		#include <stdint.h>
-		#define JNIEXPORT
-		#define JNICALL
-		#define JNI_VERSION_1_6 0x00010006
-		#define JNI_OK 0
-		#define JNI_ERR (-1)
-		#define JNI_TRUE 1
-		#define JNI_FALSE 0
-		#define JNI_ABORT 2
-		typedef uint8_t jboolean;
-		typedef int8_t jbyte;
-		typedef uint16_t jchar;
-		typedef int16_t jshort;
-		typedef int32_t jint;
-		typedef int64_t jlong;
-		typedef float jfloat;
-		typedef double jdouble;
-		typedef jint jsize;
-		struct _jobject;
-		typedef struct _jobject* jobject;
-		typedef jobject jclass;
-		typedef jobject jstring;
-		typedef jobject jarray;
-		typedef jarray jbyteArray;
-		struct _jmethodID;
-		typedef struct _jmethodID* jmethodID;
-		struct _jfieldID;
-		typedef struct _jfieldID* jfieldID;
-		struct JNINativeInterface_;
-		typedef const struct JNINativeInterface_* JNIEnv;
-		typedef const struct JNINativeInterface_* JavaVM;
-		struct JNINativeInterface_ {
-			jint (*GetEnv)(JavaVM*, void**, jint);
-			jboolean (*ExceptionCheck)(JNIEnv*);
-			jint (*ThrowNew)(JNIEnv*, jclass, const char*);
-			jclass (*FindClass)(JNIEnv*, const char*);
-			void (*DeleteLocalRef)(JNIEnv*, jobject);
-			jobject (*NewGlobalRef)(JNIEnv*, jobject);
-			void (*DeleteGlobalRef)(JNIEnv*, jobject);
-			jstring (*NewStringUTF)(JNIEnv*, const char*);
-			const char* (*GetStringUTFChars)(JNIEnv*, jstring, jboolean*);
-			jsize (*GetStringUTFLength)(JNIEnv*, jstring);
-			void (*ReleaseStringUTFChars)(JNIEnv*, jstring, const char*);
-			jsize (*GetByteArrayLength)(JNIEnv*, jbyteArray);
-			jbyte* (*GetByteArrayElements)(JNIEnv*, jbyteArray, jboolean*);
-			void (*ReleaseByteArrayElements)(JNIEnv*, jbyteArray, jbyte*, jint);
-			jbyteArray (*NewByteArray)(JNIEnv*, jsize);
-			void (*SetByteArrayRegion)(JNIEnv*, jbyteArray, jsize, jsize, const jbyte*);
-			jclass (*GetObjectClass)(JNIEnv*, jobject);
-			jfieldID (*GetFieldID)(JNIEnv*, jclass, const char*, const char*);
-			jboolean (*GetBooleanField)(JNIEnv*, jobject, jfieldID);
-			jbyte (*GetByteField)(JNIEnv*, jobject, jfieldID);
-			jchar (*GetCharField)(JNIEnv*, jobject, jfieldID);
-			jshort (*GetShortField)(JNIEnv*, jobject, jfieldID);
-			jint (*GetIntField)(JNIEnv*, jobject, jfieldID);
-			jlong (*GetLongField)(JNIEnv*, jobject, jfieldID);
-			jfloat (*GetFloatField)(JNIEnv*, jobject, jfieldID);
-			jdouble (*GetDoubleField)(JNIEnv*, jobject, jfieldID);
-			jobject (*GetObjectField)(JNIEnv*, jobject, jfieldID);
-			jmethodID (*GetMethodID)(JNIEnv*, jclass, const char*, const char*);
-			jmethodID (*GetStaticMethodID)(JNIEnv*, jclass, const char*, const char*);
-			jobject (*NewObject)(JNIEnv*, jclass, jmethodID, ...);
-			jobject (*CallObjectMethod)(JNIEnv*, jobject, jmethodID, ...);
-			jint (*CallIntMethod)(JNIEnv*, jobject, jmethodID, ...);
-			jobject (*CallStaticObjectMethod)(JNIEnv*, jclass, jmethodID, ...);
-		};
-		#endif
-		"""
+	#ifndef LIN_TEST_JNI_H
+	#define LIN_TEST_JNI_H
+	#include <stddef.h>
+	#include <stdint.h>
+	#define JNIEXPORT
+	#define JNICALL
+	#define JNI_VERSION_1_6 0x00010006
+	#define JNI_OK 0
+	#define JNI_ERR (-1)
+	#define JNI_TRUE 1
+	#define JNI_FALSE 0
+	#define JNI_ABORT 2
+	typedef uint8_t jboolean;
+	typedef int8_t jbyte;
+	typedef uint16_t jchar;
+	typedef int16_t jshort;
+	typedef int32_t jint;
+	typedef int64_t jlong;
+	typedef float jfloat;
+	typedef double jdouble;
+	typedef jint jsize;
+	struct _jobject;
+	typedef struct _jobject* jobject;
+	typedef jobject jclass;
+	typedef jobject jstring;
+	typedef jobject jarray;
+	typedef jarray jbyteArray;
+	struct _jmethodID;
+	typedef struct _jmethodID* jmethodID;
+	struct _jfieldID;
+	typedef struct _jfieldID* jfieldID;
+	struct JNINativeInterface_;
+	typedef const struct JNINativeInterface_* JNIEnv;
+	typedef const struct JNINativeInterface_* JavaVM;
+	struct JNINativeInterface_ {
+		jint (*GetEnv)(JavaVM*, void**, jint);
+		jboolean (*ExceptionCheck)(JNIEnv*);
+		jint (*ThrowNew)(JNIEnv*, jclass, const char*);
+		jclass (*FindClass)(JNIEnv*, const char*);
+		void (*DeleteLocalRef)(JNIEnv*, jobject);
+		jobject (*NewGlobalRef)(JNIEnv*, jobject);
+		void (*DeleteGlobalRef)(JNIEnv*, jobject);
+		jstring (*NewStringUTF)(JNIEnv*, const char*);
+		const char* (*GetStringUTFChars)(JNIEnv*, jstring, jboolean*);
+		jsize (*GetStringUTFLength)(JNIEnv*, jstring);
+		void (*ReleaseStringUTFChars)(JNIEnv*, jstring, const char*);
+		jsize (*GetByteArrayLength)(JNIEnv*, jbyteArray);
+		jbyte* (*GetByteArrayElements)(JNIEnv*, jbyteArray, jboolean*);
+		void (*ReleaseByteArrayElements)(JNIEnv*, jbyteArray, jbyte*, jint);
+		jbyteArray (*NewByteArray)(JNIEnv*, jsize);
+		void (*SetByteArrayRegion)(JNIEnv*, jbyteArray, jsize, jsize, const jbyte*);
+		jclass (*GetObjectClass)(JNIEnv*, jobject);
+		jfieldID (*GetFieldID)(JNIEnv*, jclass, const char*, const char*);
+		jboolean (*GetBooleanField)(JNIEnv*, jobject, jfieldID);
+		jbyte (*GetByteField)(JNIEnv*, jobject, jfieldID);
+		jchar (*GetCharField)(JNIEnv*, jobject, jfieldID);
+		jshort (*GetShortField)(JNIEnv*, jobject, jfieldID);
+		jint (*GetIntField)(JNIEnv*, jobject, jfieldID);
+		jlong (*GetLongField)(JNIEnv*, jobject, jfieldID);
+		jfloat (*GetFloatField)(JNIEnv*, jobject, jfieldID);
+		jdouble (*GetDoubleField)(JNIEnv*, jobject, jfieldID);
+		jobject (*GetObjectField)(JNIEnv*, jobject, jfieldID);
+		jmethodID (*GetMethodID)(JNIEnv*, jclass, const char*, const char*);
+		jmethodID (*GetStaticMethodID)(JNIEnv*, jclass, const char*, const char*);
+		jobject (*NewObject)(JNIEnv*, jclass, jmethodID, ...);
+		jobject (*CallObjectMethod)(JNIEnv*, jobject, jmethodID, ...);
+		jint (*CallIntMethod)(JNIEnv*, jobject, jmethodID, ...);
+		jobject (*CallStaticObjectMethod)(JNIEnv*, jclass, jmethodID, ...);
+	};
+	#endif
+	"""
 }
 
 fun FindLocalPkgDir() -> String {
@@ -205,6 +225,24 @@ fun FindLocalPkgDir() -> String {
 }
 
 fun RelPathFromDir(fromDir: String, targetDir: String) -> String {
+	if fromDir.StartsWith("/") {
+		if targetDir.StartsWith("/") {
+			return targetDir
+		}
+		let cwd = match os.Cwd() {
+			.Ok(p) => p
+			.Err(_) => return targetDir
+		}
+		if targetDir == "." {
+			return cwd
+		}
+		let cleanTarget = if targetDir.StartsWith("./") {
+			targetDir.Slice(2, targetDir.Len())
+		} else {
+			targetDir
+		}
+		return cwd + "/" + cleanTarget
+	}
 	let sb = StringBuilder.New()
 	var segCount = 0
 	for seg in fromDir.Split("/") {
@@ -216,7 +254,11 @@ fun RelPathFromDir(fromDir: String, targetDir: String) -> String {
 			segCount += 1
 		}
 	}
-	let cleanTarget = if targetDir.StartsWith("./") { targetDir.Slice(2, targetDir.Len()) } else { targetDir }
+	let cleanTarget = if targetDir.StartsWith("./") {
+		targetDir.Slice(2, targetDir.Len())
+	} else {
+		targetDir
+	}
 	if cleanTarget != "" && cleanTarget != "." {
 		if segCount > 0 {
 			sb.Append("/")
@@ -241,7 +283,10 @@ fun TestJniNameManglingAndKotlinKeywordEscaping(t: ^testing.Test) {
 	// Standard package + class + method
 	t.Equal(JniFuncSymbol("com.example.lin", "LinBridge", "mobileAdd"), "Java_com_example_lin_LinBridge_mobileAdd")
 	// Underscore escaping: `_` -> `_1`, `.` -> `_`
-	t.Equal(JniFuncSymbol("com.my_org.lin_app", "Native_Bridge", "calc_sum"), "Java_com_my_1org_lin_1app_Native_1Bridge_calc_1sum")
+	t.Equal(
+		JniFuncSymbol("com.my_org.lin_app", "Native_Bridge", "calc_sum"),
+		"Java_com_my_1org_lin_1app_Native_1Bridge_calc_1sum",
+	)
 	// Special JNI characters `;` -> `_2`, `[` -> `_3`
 	t.Equal(JniMangleIdent("a_b;c[d"), "a_1b_2c_3d")
 	// Default (empty) package
@@ -272,25 +317,31 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		file: "src/math.lin"
 		line: 5
 		vis: .Pub
-		attrs: [MakeAttr("ReprC", []), MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")])]
+		attrs: [
+			MakeAttr("ReprC", []),
+			MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")]),
+		]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "x"
-			line: 6
-			typ: "F64"
-			resolvedType: "F64"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
-			name: "y"
-			line: 7
-			typ: "F64"
-			resolvedType: "F64"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "x"
+				line: 6
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "y"
+				line: 7
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 
 	let payloadStruct = gen.StructInfo{
@@ -301,23 +352,26 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "id"
-			line: 13
-			typ: "I64"
-			resolvedType: "I64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "body"
-			line: 14
-			typ: "List[U8]"
-			resolvedType: "List[U8]"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 13
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "body"
+				line: 14
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 
 	let statusEnum = gen.EnumInfo{
@@ -329,7 +383,10 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		baseType: "I32"
-		variants: [gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] }, gen.EnumVariantInfo{ name: "Invalid"; payloadTypes: [] }]
+		variants: [
+			gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] },
+			gen.EnumVariantInfo{ name: "Invalid"; payloadTypes: [] },
+		]
 	}
 
 	let fnAdd = gen.FuncInfo{
@@ -340,23 +397,29 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		file: "src/math.lin"
 		line: 30
 		vis: .Pub
-		attrs: [MakeAttr("Export", [MakePosArg("lin_add_numbers")]), MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")])]
+		attrs: [
+			MakeAttr("Export", [MakePosArg("lin_add_numbers")]),
+			MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")]),
+		]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "a"
-			typ: "I64"
-			resolvedType: "I64"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}, gen.ParamInfo{
-			name: "b"
-			typ: "I64"
-			resolvedType: "I64"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "a"
+				typ: "I64"
+				resolvedType: "I64"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "b"
+				typ: "I64"
+				resolvedType: "I64"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "I64"
 		resolvedRetType: "I64"
 	}
@@ -371,14 +434,16 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_greet_user")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "name"
-			typ: "String"
-			resolvedType: "String"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "name"
+				typ: "String"
+				resolvedType: "String"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "String"
 		resolvedRetType: "String"
 	}
@@ -393,14 +458,16 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_hash_bytes")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "data"
-			typ: "List[U8]"
-			resolvedType: "List[U8]"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "data"
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "List[U8]"
 		resolvedRetType: "List[U8]"
 	}
@@ -415,21 +482,24 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_scale_vec")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "v"
-			typ: "Vec2"
-			resolvedType: "Vec2"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}, gen.ParamInfo{
-			name: "factor"
-			typ: "F32"
-			resolvedType: "F32"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "v"
+				typ: "Vec2"
+				resolvedType: "Vec2"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "factor"
+				typ: "F32"
+				resolvedType: "F32"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Vec2"
 		resolvedRetType: "Vec2"
 	}
@@ -444,21 +514,24 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_check_status")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "in"
-			typ: "StatusCode"
-			resolvedType: "StatusCode"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}, gen.ParamInfo{
-			name: "strict"
-			typ: "Bool"
-			resolvedType: "Bool"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "in"
+				typ: "StatusCode"
+				resolvedType: "StatusCode"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "strict"
+				typ: "Bool"
+				resolvedType: "Bool"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "StatusCode"
 		resolvedRetType: "StatusCode"
 	}
@@ -471,7 +544,10 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		file: "src/net.lin"
 		line: 80
 		vis: .Pub
-		attrs: [MakeAttr("Export", [MakePosArg("lin_hidden")]), MakeAttr("AndroidSkip", [])]
+		attrs: [
+			MakeAttr("Export", [MakePosArg("lin_hidden")]),
+			MakeAttr("AndroidSkip", []),
+		]
 		typeParams: []
 		params: []
 		retType: "Unit"
@@ -533,7 +609,7 @@ fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
 		"""))
 	t.Assert(kt.Contains("body.contentEquals(other.body)"))
 	t.Assert(kt.Contains("object CoreBridge {"))
-	t.Assert(kt.Contains("System.loadLibrary(\"acme_core\")"))
+	t.Assert(kt.Contains(#"System.loadLibrary("acme_core")"#))
 	t.Assert(kt.Contains("external fun addNumbers(a: Long, b: Long): Long"))
 	t.Assert(kt.Contains("external fun greetUser(name: String): String"))
 	t.Assert(kt.Contains("external fun hashBytes(data: ByteArray): ByteArray"))
@@ -584,7 +660,13 @@ fun TestGenAttrOptionDefaultsAndTrimmedMetadata(t: ^testing.Test) {
 		file: "src/attrs.lin"
 		line: 8
 		vis: .Pub
-		attrs: [MakeAttr("Export", [MakePosArg(" lin_padded ")]), MakeAttr("AndroidExport", [MakeNamedArg("name", " paddedFn "), MakeNamedArg("doc", "  padded docs  ")])]
+		attrs: [
+			MakeAttr("Export", [MakePosArg(" lin_padded ")]),
+			MakeAttr(
+				"AndroidExport",
+				[MakeNamedArg("name", " paddedFn "), MakeNamedArg("doc", "  padded docs  ")],
+			),
+		]
 		typeParams: []
 		params: []
 		retType: "Unit"
@@ -655,14 +737,16 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_bad_map")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "m"
-			typ: "Map[String, I32]"
-			resolvedType: "Map[String, I32]"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "m"
+				typ: "Map[String, I32]"
+				resolvedType: "Map[String, I32]"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Unit"
 		resolvedRetType: "Unit"
 	}
@@ -762,12 +846,12 @@ fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
 
 @Test
 fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
-	let sampleJson = "{\"schemaVersion\":1,\"projectDir\":\"app\",\"modules\":[],\"structs\":[],\"enums\":[],\"functions\":[{\"owner\":\"\",\"traitName\":\"\",\"name\":\"MobileAdd\",\"modAlias\":\"\",\"file\":\"src/lib.lin\",\"line\":4,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Export\",\"modAlias\":\"\",\"line\":3,\"args\":[{\"name\":\"\",\"value\":\"lin_mobile_add\"}]}],\"typeParams\":[],\"params\":[{\"name\":\"a\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false},{\"name\":\"b\",\"type\":\"I64\",\"resolvedType\":\"I64\",\"isVar\":false,\"isSelf\":false,\"isVariadic\":false}],\"retType\":\"I64\",\"resolvedRetType\":\"I64\"}]}"
+	let sampleJson = #"{"schemaVersion":1,"projectDir":"app","modules":[],"structs":[],"enums":[],"functions":[{"owner":"","traitName":"","name":"MobileAdd","modAlias":"","file":"src/lib.lin","line":4,"vis":"pub","attrs":[{"name":"Export","modAlias":"","line":3,"args":[{"name":"","value":"lin_mobile_add"}]}],"typeParams":[],"params":[{"name":"a","type":"I64","resolvedType":"I64","isVar":false,"isSelf":false,"isVariadic":false},{"name":"b","type":"I64","resolvedType":"I64","isVar":false,"isSelf":false,"isVariadic":false}],"retType":"I64","resolvedRetType":"I64"}]}"#
 
 	let tmp = t.TempDir().Replace("\\", "/")
 	let outDir = tmp + "/gen_out"
 	let diagPath = tmp + "/diag.txt"
-	let inp = gen.GenInput{
+	let inp = gen.Input{
 		phase: .Sem
 		projectDir: "."
 		outputDir: outDir
@@ -799,7 +883,7 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	t.Assert(!fs.Exists(outDir + "/OldBridge.kt"), "stale Kotlin file should be removed")
 
 	// Empty snapshot produces diagnostic and exit code 1.
-	let badInp = gen.GenInput{
+	let badInp = gen.Input{
 		phase: .Sem
 		projectDir: "."
 		outputDir: outDir
@@ -814,7 +898,7 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	// IB-1 regression: RunInput with model validation errors must not write files
 	let errOutDir = tmp + "/android_err_out"
 	let errDiagPath = tmp + "/android_err_diag.txt"
-	let errModelInp = gen.GenInput{
+	let errModelInp = gen.Input{
 		phase: .Sem
 		projectDir: "."
 		outputDir: errOutDir
@@ -829,7 +913,11 @@ fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
 	t.Assert((fs.ReadText(errDiagPath).Ok() ?? "").Contains("invalid Android packageName"))
 
 	// CLI flag overrides
-	let cfg = ApplyEnvAndArgsOverrides(Options.Default(), ["gen", "--package", "org.lin.sdk", "--class", "SdkBridge", "--lib", "lin_sdk", "--c-out", "jni/sdk.c", "--kt-out", "kt/Sdk.kt", "--class-wrapper", "--no-banner", "--snapshot", "snap.json", "--out-dir", "out"])
+	let cfg = ApplyEnvAndArgsOverrides(Options.Default(), [
+		"gen", "--package", "org.lin.sdk", "--class", "SdkBridge", "--lib", "lin_sdk", "--c-out",
+		"jni/sdk.c", "--kt-out", "kt/Sdk.kt", "--class-wrapper", "--no-banner", "--snapshot",
+		"snap.json", "--out-dir", "out",
+	])
 	t.Equal(cfg.opts.packageName, "org.lin.sdk")
 	t.Equal(cfg.opts.className, "SdkBridge")
 	t.Equal(cfg.opts.libName, "lin_sdk")
@@ -869,7 +957,10 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 		phase = "sem"
 		entry = "bridge_gen.lin"
 		output = "generated/android"
-		""".Replace("__PKG_DIR__", relPkg)
+		""".Replace(
+		"__PKG_DIR__",
+		relPkg,
+	)
 
 	let genEntry = """
 		import android_bridge
@@ -903,18 +994,35 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 	t.Assert(fs.WriteText(appDir + "/src/lib.lin", libSrc).Ok() != .None)
 
 	// 1. Run `lin check` to trigger `[[generators]]` (phase = "sem") via `std.gen`
-	t.Equal(RunProcessStatus(linBin, ["check", appDir]), 0, "std.gen phase=sem android-bridge generator must pass lin check")
+	t.Equal(
+		RunProcessStatus(linBin, ["check", appDir]),
+		0,
+		"std.gen phase=sem android-bridge generator must pass lin check",
+	)
 
 	let genC = fs.ReadText(appDir + "/generated/android/demo_android_jni.c").Ok() ?? ""
 	let genKt = fs.ReadText(appDir + "/generated/android/DemoBridge.kt").Ok() ?? ""
 	t.Assert(genC.Contains("Java_com_example_demo_DemoBridge_demoAdd"), "generated JNI C must contain mangled symbol")
-	t.Assert(genC.Contains("extern int64_t lin_demo_add(int64_t a, int64_t b);"), "generated JNI C must declare extern lin_demo_add")
-	t.Assert(genKt.Contains("System.loadLibrary(\"demo_android\")"), "generated Kotlin must load demo_android")
+	t.Assert(
+		genC.Contains("extern int64_t lin_demo_add(int64_t a, int64_t b);"),
+		"generated JNI C must declare extern lin_demo_add",
+	)
+	t.Assert(genKt.Contains(#"System.loadLibrary("demo_android")"#), "generated Kotlin must load demo_android")
 	t.Assert(genKt.Contains("external fun demoAdd(a: Long, b: Long): Long"), "generated Kotlin must declare demoAdd")
 
 	// 2. Cross-compile a real 16KB-aligned Android arm64-v8a `.so` via `lin build --target aarch64-android --shared`
 	let arm64So = tmp + "/libdemo_android_arm64.so"
-	t.Equal(RunProcessStatus(linBin, ["build", appDir + "/src/lib.lin", "--target", "aarch64-android", "--shared", "-o", arm64So]), 0, "lin build --target aarch64-android --shared must succeed")
+	t.Equal(
+		RunProcessStatus(
+			linBin,
+			[
+				"build", appDir + "/src/lib.lin", "--target", "aarch64-android", "--shared", "-o",
+				arm64So,
+			],
+		),
+		0,
+		"lin build --target aarch64-android --shared must succeed",
+	)
 
 	let ab = fs.ReadText(arm64So).Ok() ?? ""
 	t.Assert(ab.Len() > 16384, "android arm64 .so should be non-empty")
@@ -934,7 +1042,17 @@ fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
 
 	// 3. Cross-compile Android x86_64 `.so` (emulator)
 	let x64So = tmp + "/libdemo_android_x64.so"
-	t.Equal(RunProcessStatus(linBin, ["build", appDir + "/src/lib.lin", "--target", "x86_64-android", "--shared", "-o", x64So]), 0, "lin build --target x86_64-android --shared must succeed")
+	t.Equal(
+		RunProcessStatus(
+			linBin,
+			[
+				"build", appDir + "/src/lib.lin", "--target", "x86_64-android", "--shared", "-o",
+				x64So,
+			],
+		),
+		0,
+		"lin build --target x86_64-android --shared must succeed",
+	)
 	let xb = fs.ReadText(x64So).Ok() ?? ""
 	t.Equal(ReadU16LE(xb, 16), 3) // ET_DYN
 	t.Equal(ReadU16LE(xb, 18), 62) // EM_X86_64
@@ -966,23 +1084,26 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "immutableId"
-			line: 6
-			typ: "I64"
-			resolvedType: "I64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "mutableCount"
-			line: 7
-			typ: "I32"
-			resolvedType: "I32"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "immutableId"
+				line: 6
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "mutableCount"
+				line: 7
+				typ: "I32"
+				resolvedType: "I32"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 	let outerReprC = gen.StructInfo{
 		name: "Envelope"
@@ -992,15 +1113,17 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "header"
-			line: 13
-			typ: "Header"
-			resolvedType: "Header"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "header"
+				line: 13
+				typ: "Header"
+				resolvedType: "Header"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+		]
 	}
 	let fnSend = gen.FuncInfo{
 		owner: ""
@@ -1012,14 +1135,16 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_env")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "env"
-			typ: "Envelope"
-			resolvedType: "Envelope"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "env"
+				typ: "Envelope"
+				resolvedType: "Envelope"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Unit"
 		resolvedRetType: "Unit"
 	}
@@ -1051,8 +1176,8 @@ fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
 		"""))
 	// AB-1c: Kotlin field is `val header: Header` and JNI GetFieldID uses `Lcom/acme/net/Header;` (not `[B`)
 	t.Assert(bundle.kotlin.Contains("    val header: Header\n"))
-	t.Assert(bundle.jniC.Contains("GetFieldID(env, cls, \"header\", \"Lcom/acme/net/Header;\")"))
-	t.Assert(!bundle.jniC.Contains("GetFieldID(env, cls, \"header\", \"[B\")"))
+	t.Assert(bundle.jniC.Contains(#"GetFieldID(env, cls, "header", "Lcom/acme/net/Header;")"#))
+	t.Assert(!bundle.jniC.Contains(#"GetFieldID(env, cls, "header", "[B")"#))
 }
 
 @Test
@@ -1068,7 +1193,10 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
 		baseType: "I32"
-		variants: [gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] }, gen.EnumVariantInfo{ name: "Failed"; payloadTypes: [] }]
+		variants: [
+			gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] },
+			gen.EnumVariantInfo{ name: "Failed"; payloadTypes: [] },
+		]
 	}
 	let vec2 = gen.StructInfo{
 		name: "Vec2"
@@ -1078,23 +1206,26 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "x"
-			line: 6
-			typ: "F64"
-			resolvedType: "F64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "y"
-			line: 7
-			typ: "F64"
-			resolvedType: "F64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "x"
+				line: 6
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "y"
+				line: 7
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+		]
 	}
 	let header = gen.StructInfo{
 		name: "Header"
@@ -1104,23 +1235,26 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "id"
-			line: 11
-			typ: "I64"
-			resolvedType: "I64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "flags"
-			line: 12
-			typ: "U32"
-			resolvedType: "U32"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 11
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "flags"
+				line: 12
+				typ: "U32"
+				resolvedType: "U32"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 	let payload = gen.StructInfo{
 		name: "Payload"
@@ -1130,31 +1264,35 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("Serialize", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "id"
-			line: 15
-			typ: "I64"
-			resolvedType: "I64"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "label"
-			line: 16
-			typ: "String"
-			resolvedType: "String"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
-			name: "body"
-			line: 17
-			typ: "List[U8]"
-			resolvedType: "List[U8]"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 15
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "label"
+				line: 16
+				typ: "String"
+				resolvedType: "String"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "body"
+				line: 17
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 	let envelope = gen.StructInfo{
 		name: "Envelope"
@@ -1164,47 +1302,53 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("ReprC", [])]
 		typeParams: []
-		fields: [gen.FieldInfo{
-			name: "header"
-			line: 21
-			typ: "Header"
-			resolvedType: "Header"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "status"
-			line: 22
-			typ: "Status"
-			resolvedType: "Status"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
-			name: "inner"
-			line: 23
-			typ: "Vec2"
-			resolvedType: "Vec2"
-			vis: .Pub
-			isLet: true
-			attrs: []
-		}, gen.FieldInfo{
-			name: "flag"
-			line: 24
-			typ: "Bool"
-			resolvedType: "Bool"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}, gen.FieldInfo{
-			name: "raw"
-			line: 25
-			typ: "*U8"
-			resolvedType: "*U8"
-			vis: .Pub
-			isLet: false
-			attrs: []
-		}]
+		fields: [
+			gen.FieldInfo{
+				name: "header"
+				line: 21
+				typ: "Header"
+				resolvedType: "Header"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "status"
+				line: 22
+				typ: "Status"
+				resolvedType: "Status"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "inner"
+				line: 23
+				typ: "Vec2"
+				resolvedType: "Vec2"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "flag"
+				line: 24
+				typ: "Bool"
+				resolvedType: "Bool"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "raw"
+				line: 25
+				typ: "*U8"
+				resolvedType: "*U8"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
 	}
 	let fnSend = gen.FuncInfo{
 		owner: ""
@@ -1216,21 +1360,24 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_envelope")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "envelope"
-			typ: "Envelope"
-			resolvedType: "Envelope"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}, gen.ParamInfo{
-			name: "status"
-			typ: "Status"
-			resolvedType: "Status"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "envelope"
+				typ: "Envelope"
+				resolvedType: "Envelope"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "status"
+				typ: "Status"
+				resolvedType: "Status"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Envelope"
 		resolvedRetType: "Envelope"
 	}
@@ -1244,14 +1391,16 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_echo_status")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "status"
-			typ: "Status"
-			resolvedType: "Status"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "status"
+				typ: "Status"
+				resolvedType: "Status"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Status"
 		resolvedRetType: "Status"
 	}
@@ -1265,14 +1414,16 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 		vis: .Pub
 		attrs: [MakeAttr("Export", [MakePosArg("lin_send_payload")])]
 		typeParams: []
-		params: [gen.ParamInfo{
-			name: "p"
-			typ: "Payload"
-			resolvedType: "Payload"
-			isVar: false
-			isSelf: false
-			isVariadic: false
-		}]
+		params: [
+			gen.ParamInfo{
+				name: "p"
+				typ: "Payload"
+				resolvedType: "Payload"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
 		retType: "Payload"
 		resolvedRetType: "Payload"
 	}
@@ -1311,13 +1462,13 @@ fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Tes
 	t.Assert(!c.Contains("(jbyteArray)(val->"))
 
 	// Enum fields use object signatures with rawValue conversion and internal class name in FindClass.
-	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/nested/Status;\")"))
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/nested/Status;")"#))
 	t.Assert(c.Contains("GetObjectField(env, obj, fid_status)"))
 	t.Assert(c.Contains("lin_jni_enum_get_raw_Status"))
 	t.Assert(c.Contains("lin_jni_enum_to_obj_Status"))
-	t.Assert(c.Contains("FindClass(env, \"com/acme/nested/Status\")"))
-	t.Assert(!c.Contains("FindClass(env, \"Lcom/acme/nested/Status;\")"))
-	t.Assert(c.Contains("GetStaticMethodID(env, cls, \"fromRaw\", \"(I)Lcom/acme/nested/Status;\")"))
+	t.Assert(c.Contains(#"FindClass(env, "com/acme/nested/Status")"#))
+	t.Assert(!c.Contains(#"FindClass(env, "Lcom/acme/nested/Status;")"#))
+	t.Assert(c.Contains(#"GetStaticMethodID(env, cls, "fromRaw", "(I)Lcom/acme/nested/Status;")"#))
 	t.Assert(c.Contains("lin_jni_enum_to_obj_Status(env, val->status)"))
 	t.Assert(!c.Contains("GetIntField(env, obj, fid_status)"))
 
@@ -1400,27 +1551,32 @@ fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.
 		doc: ""
 		file: "src/lib.lin"
 		line: 10
-		params: [BridgeParam{
-			name: "v"
-			kotlinName: "v"
-			typ: .Struct("Vec2")
-			rawType: "Vec2"
-		}, BridgeParam{
-			name: "p"
-			kotlinName: "p"
-			typ: .Struct("Packet")
-			rawType: "Packet"
-		}, BridgeParam{
-			name: "raw"
-			kotlinName: "raw"
-			typ: .Bytes
-			rawType: "List[U8]"
-		}, BridgeParam{
-			name: "tag"
-			kotlinName: "tag"
-			typ: .String
-			rawType: "String"
-		}]
+		params: [
+			BridgeParam{
+				name: "v"
+				kotlinName: "v"
+				typ: .Struct("Vec2")
+				rawType: "Vec2"
+			},
+			BridgeParam{
+				name: "p"
+				kotlinName: "p"
+				typ: .Struct("Packet")
+				rawType: "Packet"
+			},
+			BridgeParam{
+				name: "raw"
+				kotlinName: "raw"
+				typ: .Bytes
+				rawType: "List[U8]"
+			},
+			BridgeParam{
+				name: "tag"
+				kotlinName: "tag"
+				typ: .String
+				rawType: "String"
+			},
+		]
 		retType: .Enum("StatusCode")
 		rawRetType: "StatusCode"
 	}
@@ -1467,7 +1623,11 @@ fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.
 			class
 		}
 		"""
-	let kwBundle = GenerateFromSource("src/kw.lin", kwSrc, Options{ packageName: "com.acme.kw"; className: "KwBridge"; libName: "kw_lib" })
+	let kwBundle = GenerateFromSource(
+		"src/kw.lin",
+		kwSrc,
+		Options{ packageName: "com.acme.kw"; className: "KwBridge"; libName: "kw_lib" },
+	)
 	t.Assert(!kwBundle.model.HasErrors())
 	t.Assert(kwBundle.kotlin.Contains("    `object`(0),\n"))
 	t.Assert(kwBundle.kotlin.Contains("    `when`(1);\n"))
@@ -1503,7 +1663,7 @@ fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.
 		if d.message.Contains("duplicate exported Android struct name") {
 			sawDupStruct = true
 		}
-		if d.message.Contains("\"?I32\"") {
+		if d.message.Contains(#""?I32""#) {
 			sawOpt = true
 		}
 		if d.message.Contains("Func(I32)") {
@@ -1571,14 +1731,16 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		doc: ""
 		file: "src/override.lin"
 		line: 1
-		fields: [BridgeField{
-			name: "x"
-			kotlinName: "x"
-			typ: .I32
-			rawType: "I32"
-			isLet: true
-			line: 2
-		}]
+		fields: [
+			BridgeField{
+				name: "x"
+				kotlinName: "x"
+				typ: .I32
+				rawType: "I32"
+				isLet: true
+				line: 2
+			},
+		]
 	}
 	let rawStatus = BridgeEnum{
 		name: "RawStatus"
@@ -1598,21 +1760,24 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		doc: ""
 		file: "src/override.lin"
 		line: 20
-		fields: [BridgeField{
-			name: "point"
-			kotlinName: "point"
-			typ: .Struct("RawPoint")
-			rawType: "RawPoint"
-			isLet: true
-			line: 21
-		}, BridgeField{
-			name: "status"
-			kotlinName: "status"
-			typ: .Enum("RawStatus")
-			rawType: "RawStatus"
-			isLet: false
-			line: 22
-		}]
+		fields: [
+			BridgeField{
+				name: "point"
+				kotlinName: "point"
+				typ: .Struct("RawPoint")
+				rawType: "RawPoint"
+				isLet: true
+				line: 21
+			},
+			BridgeField{
+				name: "status"
+				kotlinName: "status"
+				typ: .Enum("RawStatus")
+				rawType: "RawStatus"
+				isLet: false
+				line: 22
+			},
+		]
 	}
 	let fnEcho = BridgeFunc{
 		linName: "EchoHolder"
@@ -1621,22 +1786,26 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 		doc: ""
 		file: "src/override.lin"
 		line: 30
-		params: [BridgeParam{
-			name: "holder"
-			kotlinName: "holder"
-			typ: .Struct("RawHolder")
-			rawType: "RawHolder"
-		}, BridgeParam{
-			name: "point"
-			kotlinName: "point"
-			typ: .Struct("RawPoint")
-			rawType: "RawPoint"
-		}, BridgeParam{
-			name: "status"
-			kotlinName: "status"
-			typ: .Enum("RawStatus")
-			rawType: "RawStatus"
-		}]
+		params: [
+			BridgeParam{
+				name: "holder"
+				kotlinName: "holder"
+				typ: .Struct("RawHolder")
+				rawType: "RawHolder"
+			},
+			BridgeParam{
+				name: "point"
+				kotlinName: "point"
+				typ: .Struct("RawPoint")
+				rawType: "RawPoint"
+			},
+			BridgeParam{
+				name: "status"
+				kotlinName: "status"
+				typ: .Enum("RawStatus")
+				rawType: "RawStatus"
+			},
+		]
 		retType: .Struct("RawHolder")
 		rawRetType: "RawHolder"
 	}
@@ -1657,20 +1826,35 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	// only the enum-aware helper can resolve raw enum aliases to their `@AndroidExport` name.
 	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), "Lcom/acme/override/KtPoint;")
 	t.Equal(JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs), "Lcom/acme/override/KtStatus;")
-	t.Equal(JniFieldSignature(.I64, pkgSlash, model.structs), JniFieldSignatureWithEnums(.I64, pkgSlash, model.structs, model.enums))
-	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), JniFieldSignatureWithEnums(.Struct("RawPoint"), pkgSlash, model.structs, model.enums))
-	t.Equal(JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs), JniFieldSignatureWithEnums(.Enum("KtStatus"), pkgSlash, model.structs, model.enums))
-	t.Equal(JniFieldSignatureWithEnums(.Enum("RawStatus"), pkgSlash, model.structs, model.enums), "Lcom/acme/override/KtStatus;")
-	t.Equal(JniFieldSignatureWithEnums(.Struct("KtPoint"), pkgSlash, model.structs, model.enums), "Lcom/acme/override/KtPoint;")
+	t.Equal(
+		JniFieldSignature(.I64, pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.I64, pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.Struct("RawPoint"), pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.Enum("KtStatus"), pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignatureWithEnums(.Enum("RawStatus"), pkgSlash, model.structs, model.enums),
+		"Lcom/acme/override/KtStatus;",
+	)
+	t.Equal(
+		JniFieldSignatureWithEnums(.Struct("KtPoint"), pkgSlash, model.structs, model.enums),
+		"Lcom/acme/override/KtPoint;",
+	)
 
 	let c = bundle.jniC
 	let kt = bundle.kotlin
 	t.Assert(c.Contains("struct KtHolder {"))
 	t.Assert(c.Contains("    KtPoint point;"))
 	t.Assert(c.Contains("    KtStatus status;"))
-	t.Assert(c.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
-	t.Assert(c.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
-	t.Assert(c.Contains("GetMethodID(env, cls, \"<init>\", \"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\")"))
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "point", "Lcom/acme/override/KtPoint;")"#))
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/override/KtStatus;")"#))
+	t.Assert(c.Contains(#"GetMethodID(env, cls, "<init>", "(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V")"#))
 	t.Assert(c.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
 	t.Assert(c.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
 	t.Assert(c.Contains("extern KtHolder lin_echo_holder(const KtHolder* holder, const KtPoint* point, KtStatus status);"))
@@ -1721,9 +1905,9 @@ fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
 	t.Assert(srcBundle.kotlin.Contains("data class KtHolder("))
 	t.Assert(srcBundle.kotlin.Contains("    var point: KtPoint,"))
 	t.Assert(srcBundle.kotlin.Contains("    var status: KtStatus\n"))
-	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"point\", \"Lcom/acme/override/KtPoint;\")"))
-	t.Assert(srcBundle.jniC.Contains("GetFieldID(env, cls, \"status\", \"Lcom/acme/override/KtStatus;\")"))
-	t.Assert(srcBundle.jniC.Contains("GetMethodID(env, cls, \"<init>\", \"(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V\")"))
+	t.Assert(srcBundle.jniC.Contains(#"GetFieldID(env, cls, "point", "Lcom/acme/override/KtPoint;")"#))
+	t.Assert(srcBundle.jniC.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/override/KtStatus;")"#))
+	t.Assert(srcBundle.jniC.Contains(#"GetMethodID(env, cls, "<init>", "(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V")"#))
 	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
 	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
 }
@@ -1848,21 +2032,25 @@ fun TestEnumFindClassUsesInternalNameNotDescriptor(t: ^testing.Test) {
 	})
 	t.Assert(!pkgBundle.model.HasErrors())
 	let pc = pkgBundle.jniC
-	t.Assert(pc.Contains("(*env)->FindClass(env, \"com/acme/app/Mode\")"))
-	t.Assert(!pc.Contains("(*env)->FindClass(env, \"Lcom/acme/app/Mode;\")"))
+	t.Assert(pc.Contains(#"(*env)->FindClass(env, "com/acme/app/Mode")"#))
+	t.Assert(!pc.Contains(#"(*env)->FindClass(env, "Lcom/acme/app/Mode;")"#))
 	t.Assert(!pc.Contains("FindClass(env, \"L"))
-	t.Assert(pc.Contains("(*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)Lcom/acme/app/Mode;\")"))
-	t.Assert(pc.Contains("(*env)->FindClass(env, \"com/acme/app/State\")"))
+	t.Assert(pc.Contains(#"(*env)->GetStaticMethodID(env, cls, "fromRaw", "(I)Lcom/acme/app/Mode;")"#))
+	t.Assert(pc.Contains(#"(*env)->FindClass(env, "com/acme/app/State")"#))
 
 	// 2. Default (empty) package
-	let defBundle = GenerateFromSource("src/enum_find_def.lin", src, Options{ packageName: ""; className: "AppBridge"; libName: "app_core" })
+	let defBundle = GenerateFromSource(
+		"src/enum_find_def.lin",
+		src,
+		Options{ packageName: ""; className: "AppBridge"; libName: "app_core" },
+	)
 	t.Assert(!defBundle.model.HasErrors())
 	let dc = defBundle.jniC
-	t.Assert(dc.Contains("(*env)->FindClass(env, \"Mode\")"))
-	t.Assert(!dc.Contains("(*env)->FindClass(env, \"LMode;\")"))
+	t.Assert(dc.Contains(#"(*env)->FindClass(env, "Mode")"#))
+	t.Assert(!dc.Contains(#"(*env)->FindClass(env, "LMode;")"#))
 	t.Assert(!dc.Contains("FindClass(env, \"L"))
-	t.Assert(dc.Contains("(*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)LMode;\")"))
-	t.Assert(dc.Contains("(*env)->FindClass(env, \"State\")"))
+	t.Assert(dc.Contains(#"(*env)->GetStaticMethodID(env, cls, "fromRaw", "(I)LMode;")"#))
+	t.Assert(dc.Contains(#"(*env)->FindClass(env, "State")"#))
 }
 
 @Test
@@ -1927,24 +2115,28 @@ fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) 
 		schemaVersion: 1
 		projectDir: "bad_reprc"
 		modules: []
-		structs: [gen.StructInfo{
-			name: "BadStr"
-			modAlias: ""
-			file: "src/bad_reprc.lin"
-			line: 2
-			vis: .Pub
-			attrs: [MakeAttr("ReprC", [])]
-			typeParams: []
-			fields: [gen.FieldInfo{
-				name: "text"
-				line: 3
-				typ: "String"
-				resolvedType: "String"
+		structs: [
+			gen.StructInfo{
+				name: "BadStr"
+				modAlias: ""
+				file: "src/bad_reprc.lin"
+				line: 2
 				vis: .Pub
-				isLet: false
-				attrs: []
-			}]
-		}]
+				attrs: [MakeAttr("ReprC", [])]
+				typeParams: []
+				fields: [
+					gen.FieldInfo{
+						name: "text"
+						line: 3
+						typ: "String"
+						resolvedType: "String"
+						vis: .Pub
+						isLet: false
+						attrs: []
+					},
+				]
+			},
+		]
 		enums: []
 		functions: []
 	}
@@ -1974,7 +2166,10 @@ fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) 
 		className: "MsgBridge"
 		libName: "msg_core"
 	})
-	t.Assert(!goodBundle.model.HasErrors(), "@Serialize String/List[U8] and top-level String/Bytes functions must remain valid")
+	t.Assert(
+		!goodBundle.model.HasErrors(),
+		"@Serialize String/List[U8] and top-level String/Bytes functions must remain valid",
+	)
 	t.Assert(goodBundle.kotlin.Contains("data class Message("))
 	t.Assert(goodBundle.kotlin.Contains("var title: String,"))
 	t.Assert(goodBundle.kotlin.Contains("var body: ByteArray"))
@@ -2039,7 +2234,7 @@ fun TestNestedReprCTopologicalOrderAlphaBeforeZetaCompiles(t: ^testing.Test) {
 	t.Assert(zPos >= 0 && mPos >= 0 && aPos >= 0, "all three C structs must be emitted")
 	t.Assert(zPos < mPos, "struct Zeta must be defined before struct Middle")
 	t.Assert(mPos < aPos, "struct Middle must be defined before struct Alpha")
-	t.Assert(c.Contains("(*env)->FindClass(env, \"com/acme/topo/Mode\")"))
+	t.Assert(c.Contains(#"(*env)->FindClass(env, "com/acme/topo/Mode")"#))
 	t.Assert(!c.Contains("FindClass(env, \"L"))
 
 	let tmp = t.TempDir().Replace("\\", "/")
@@ -2073,8 +2268,8 @@ fun BenchAndroidBridgeCodegen(b: ^testing.Bench) {
 		"""
 	let opts = Options.Default()
 	let model = ExtractModelFromSource("src/bench.lin", src, opts)
-	b.Iter(() => {
+	b.Iter { =>
 		let out = GenerateFromModel(model, opts)
 		b.Keep(out.jniC.Len() + out.kotlin.Len())
-	})
+	}
 }

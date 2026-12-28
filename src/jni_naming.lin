@@ -75,8 +75,12 @@ pub fun IsKotlinKeyword(ident: String) -> Bool {
 /// Escapes Kotlin hard keywords with backticks (e.g. `when` -> `` `when` ``, `in` -> `` `in` ``).
 pub fun EscapeKotlinIdent(ident: String) -> String {
 	let t = ident.Trim()
-	if t.Len() == 0 { return "arg" }
-	if IsKotlinKeyword(t) { return "`" + t + "`" }
+	if t.Len() == 0 {
+		return "arg"
+	}
+	if IsKotlinKeyword(t) {
+		return "`" + t + "`"
+	}
 	t
 }
 
@@ -86,9 +90,9 @@ fun EscapeCString(s: String) -> String {
 	for i < s.Len() {
 		let b = s.ByteAt(i)
 		if b == b'"' {
-			sb.Append("\\\"")
+			sb.Append(#"\""#)
 		} else if b == b'\\' {
-			sb.Append("\\\\")
+			sb.Append(#"\\"#)
 		} else if b == b'\n' {
 			sb.Append("\\n")
 		} else if b == b'\r' {
@@ -107,7 +111,9 @@ fun SanitizeDocComment(s: String) -> String {
 
 fun AppendKDoc(sb: StringBuilder, indent: String, doc: String) {
 	let clean = SanitizeDocComment(doc.Trim())
-	if clean.Len() == 0 { return }
+	if clean.Len() == 0 {
+		return
+	}
 	if !clean.Contains("\n") {
 		sb.Append(indent + "/** " + clean + " */\n")
 		return
@@ -127,7 +133,7 @@ fun AppendKDoc(sb: StringBuilder, indent: String, doc: String) {
 // --- Deterministic Sorting ---
 
 fun CopyAndSortEnums(src: List[BridgeEnum]) -> List[BridgeEnum] {
-	var out: List[BridgeEnum] = []
+	let out: List[BridgeEnum] = []
 	for item in src {
 		out.Push(item)
 	}
@@ -146,7 +152,7 @@ fun CopyAndSortEnums(src: List[BridgeEnum]) -> List[BridgeEnum] {
 }
 
 fun CopyAndSortStructs(src: List[BridgeStruct]) -> List[BridgeStruct] {
-	var out: List[BridgeStruct] = []
+	let out: List[BridgeStruct] = []
 	for item in src {
 		out.Push(item)
 	}
@@ -165,7 +171,7 @@ fun CopyAndSortStructs(src: List[BridgeStruct]) -> List[BridgeStruct] {
 }
 
 fun CopyAndSortFuncs(src: List[BridgeFunc]) -> List[BridgeFunc] {
-	var out: List[BridgeFunc] = []
+	let out: List[BridgeFunc] = []
 	for item in src {
 		out.Push(item)
 	}

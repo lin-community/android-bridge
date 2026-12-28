@@ -9,7 +9,11 @@ fun RenderLinExternPrototype(fn: BridgeFunc, structs: List[BridgeStruct], enums:
 	let retC = match fn.retType {
 		.String => "const char*"
 		.Bytes => "const uint8_t*"
-		.Struct(name) => if IsReprCStructName(structs, name) { StructTypeName(structs, name) } else { "const uint8_t*" }
+		.Struct(name) => if IsReprCStructName(structs, name) {
+			StructTypeName(structs, name)
+		} else {
+			"const uint8_t*"
+		}
 		_ => CTypeForField(fn.retType, structs, enums)
 	}
 	sb.Append("extern " + retC + " " + fn.cSymbol + "(")
@@ -59,7 +63,7 @@ fun RenderJniEnumHelpers(en: BridgeEnum, pkgSlash: String) -> String {
 	sb.Append("    if (obj == NULL) { return 0; }\n")
 	sb.Append("    jclass cls = (*env)->GetObjectClass(env, obj);\n")
 	sb.Append("    if (cls == NULL) { return 0; }\n")
-	sb.Append("    jmethodID mid = (*env)->GetMethodID(env, cls, \"getRawValue\", \"()I\");\n")
+	sb.Append(#"    jmethodID mid = (*env)->GetMethodID(env, cls, "getRawValue", "()I");\#n"#)
 	sb.Append("    if (mid == NULL) { (*env)->DeleteLocalRef(env, cls); return 0; }\n")
 	sb.Append("    jint raw = (*env)->CallIntMethod(env, obj, mid);\n")
 	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
@@ -68,7 +72,7 @@ fun RenderJniEnumHelpers(en: BridgeEnum, pkgSlash: String) -> String {
 	sb.Append("static jobject lin_jni_enum_to_obj_" + en.kotlinName + "(JNIEnv* env, " + en.kotlinName + " val) {\n")
 	sb.Append("    jclass cls = (*env)->FindClass(env, \"" + EscapeCString(clsPath) + "\");\n")
 	sb.Append("    if (cls == NULL) { return NULL; }\n")
-	sb.Append("    jmethodID mid = (*env)->GetStaticMethodID(env, cls, \"fromRaw\", \"(I)" + EscapeCString(clsDesc) + "\");\n")
+	sb.Append(#"    jmethodID mid = (*env)->GetStaticMethodID(env, cls, "fromRaw", "(I)"# + EscapeCString(clsDesc) + "\");\n")
 	sb.Append("    if (mid == NULL) { (*env)->DeleteLocalRef(env, cls); return NULL; }\n")
 	sb.Append("    jobject obj = (*env)->CallStaticObjectMethod(env, cls, mid, (jint)val);\n")
 	sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
@@ -77,7 +81,12 @@ fun RenderJniEnumHelpers(en: BridgeEnum, pkgSlash: String) -> String {
 	sb.Build()
 }
 
-fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[BridgeStruct], enums: List[BridgeEnum]) -> String {
+fun RenderJniStructHelpers(
+	st: BridgeStruct,
+	pkgSlash: String,
+	structs: List[BridgeStruct],
+	enums: List[BridgeEnum],
+) -> String {
 	let sb = StringBuilder.New()
 	let jniClassPath = JniInternalClassName(pkgSlash, st.kotlinName)
 
@@ -91,17 +100,20 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 	sb.Append("    if (cls == NULL) { return false; }\n")
 	for fld in st.fields {
 		let sig = JniFieldSignatureWithEnums(fld.typ, pkgSlash, structs, enums)
-		sb.Append("    jfieldID fid_" + fld.name + " = (*env)->GetFieldID(env, cls, \"" + EscapeCString(fld.kotlinName) + "\", \"" + sig + "\");\n")
+		sb.Append("    jfieldID fid_" + fld.name + " = (*env)->GetFieldID(env, cls, \"" +
+			EscapeCString(fld.kotlinName) + #"", ""# + sig + "\");\n")
 		sb.Append("    if (fid_" + fld.name + " == NULL) { (*env)->DeleteLocalRef(env, cls); return false; }\n")
 		let cType = CTypeForField(fld.typ, structs, enums)
 		match fld.typ {
 			.String | .Bytes => {
 				sb.Append("    (*env)->DeleteLocalRef(env, cls);\n")
-				sb.Append("    lin_jni_throw_illegal_argument(env, \"@ReprC struct field '" + EscapeCString(st.kotlinName + "." + fld.name) + "' is not FFI-safe\");\n")
+				sb.Append("    lin_jni_throw_illegal_argument(env, \"@ReprC struct field '" +
+					EscapeCString(st.kotlinName + "." + fld.name) + "' is not FFI-safe\");\n")
 				sb.Append("    return false;\n")
 			}
 			.Bool => sb.Append("    out->" + fld.name + " = ((*env)->GetBooleanField(env, obj, fid_" + fld.name + ") == JNI_TRUE);\n")
-			.RawPtr(_) => sb.Append("    out->" + fld.name + " = (" + cType + ")(uintptr_t)(*env)->GetLongField(env, obj, fid_" + fld.name + ");\n")
+			.RawPtr(_) => sb.Append("    out->" + fld.name + " = (" + cType +
+				")(uintptr_t)(*env)->GetLongField(env, obj, fid_" + fld.name + ");\n")
 			.Enum(enRaw) => {
 				let enName = EnumTypeName(enums, enRaw)
 				sb.Append("    {\n")
@@ -116,7 +128,8 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 				sb.Append("    {\n")
 				sb.Append("        jobject jv = (*env)->GetObjectField(env, obj, fid_" + fld.name + ");\n")
 				sb.Append("        if (jv != NULL) {\n")
-				sb.Append("            if (!lin_jni_unmarshal_" + stName + "(env, jv, &out->" + fld.name + ")) { (*env)->DeleteLocalRef(env, jv); (*env)->DeleteLocalRef(env, cls); return false; }\n")
+				sb.Append("            if (!lin_jni_unmarshal_" + stName + "(env, jv, &out->" + fld.name +
+					")) { (*env)->DeleteLocalRef(env, jv); (*env)->DeleteLocalRef(env, cls); return false; }\n")
 				sb.Append("            (*env)->DeleteLocalRef(env, jv);\n")
 				sb.Append("        } else {\n")
 				sb.Append("            memset(&out->" + fld.name + ", 0, sizeof(out->" + fld.name + "));\n")
@@ -146,7 +159,7 @@ fun RenderJniStructHelpers(st: BridgeStruct, pkgSlash: String, structs: List[Bri
 	sb.Append("    if (val == NULL) { return NULL; }\n")
 	sb.Append("    jclass cls = (*env)->FindClass(env, \"" + EscapeCString(jniClassPath) + "\");\n")
 	sb.Append("    if (cls == NULL) { return NULL; }\n")
-	sb.Append("    jmethodID ctor = (*env)->GetMethodID(env, cls, \"<init>\", \"" + ctorSig + "\");\n")
+	sb.Append(#"    jmethodID ctor = (*env)->GetMethodID(env, cls, "<init>", ""# + ctorSig + "\");\n")
 	sb.Append("    if (ctor == NULL) { (*env)->DeleteLocalRef(env, cls); return NULL; }\n")
 	// Nested struct/enum marshals return JNI local refs; keep them in temporaries so they can
 	// be released on error or after NewObject without leaking local refs or calling NewObject

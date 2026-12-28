@@ -75,16 +75,28 @@ def Options {
 	/// Returns the effective C JNI glue filename (e.g. `"lin_bridge_jni.c"`).
 	pub fun EffectiveCFileName(self) -> String {
 		let custom = self.cOutFile.Trim()
-		if custom.Len() > 0 { return custom }
-		let lib = if self.libName.Trim().Len() > 0 { self.libName.Trim() } else { "lin_bridge" }
+		if custom.Len() > 0 {
+			return custom
+		}
+		let lib = if self.libName.Trim().Len() > 0 {
+			self.libName.Trim()
+		} else {
+			"lin_bridge"
+		}
 		lib + "_jni.c"
 	}
 
 	/// Returns the effective Kotlin wrapper filename (e.g. `"LinBridge.kt"`).
 	pub fun EffectiveKotlinFileName(self) -> String {
 		let custom = self.kotlinOutFile.Trim()
-		if custom.Len() > 0 { return custom }
-		let cls = if self.className.Trim().Len() > 0 { self.className.Trim() } else { "LinBridge" }
+		if custom.Len() > 0 {
+			return custom
+		}
+		let cls = if self.className.Trim().Len() > 0 {
+			self.className.Trim()
+		} else {
+			"LinBridge"
+		}
 		cls + ".kt"
 	}
 }
@@ -97,9 +109,9 @@ fun ProfileForOptions(opts: Options) -> bridge_core.BridgeProfile {
 	profile
 }
 
-fun ValidateOptions(opts: Options, var diagnostics: List[gen.GenDiagnostic]) {
+fun ValidateOptions(opts: Options, var diagnostics: List[gen.Diagnostic]) {
 	if !bridge_core.IsValidPackageName(opts.packageName) {
-		diagnostics.Push(gen.GenDiagnostic{
+		diagnostics.Push(gen.Diagnostic{
 			severity: .Error
 			file: "lin.toml"
 			line: 1
@@ -107,7 +119,7 @@ fun ValidateOptions(opts: Options, var diagnostics: List[gen.GenDiagnostic]) {
 		})
 	}
 	if !bridge_core.IsValidCSymbol(opts.className.Trim()) {
-		diagnostics.Push(gen.GenDiagnostic{
+		diagnostics.Push(gen.Diagnostic{
 			severity: .Error
 			file: "lin.toml"
 			line: 1
@@ -115,7 +127,7 @@ fun ValidateOptions(opts: Options, var diagnostics: List[gen.GenDiagnostic]) {
 		})
 	}
 	if !bridge_core.IsValidCSymbol(opts.libName.Trim()) {
-		diagnostics.Push(gen.GenDiagnostic{
+		diagnostics.Push(gen.Diagnostic{
 			severity: .Error
 			file: "lin.toml"
 			line: 1
@@ -130,7 +142,12 @@ pub fun ToCamelCase(raw: String) -> String {
 }
 
 /// Parses a Lin type string into a typed `BridgeType`, resolving known exported structs and enums.
-pub fun ParseBridgeType(linType: String, knownStructs: Set[String], knownEnums: Set[String], aliasMap: Map[String, String]) -> BridgeType {
+pub fun ParseBridgeType(
+	linType: String,
+	knownStructs: Set[String],
+	knownEnums: Set[String],
+	aliasMap: Map[String, String],
+) -> BridgeType {
 	bridge_core.ParseBridgeType(linType, knownStructs, knownEnums, aliasMap)
 }
 
@@ -162,7 +179,12 @@ pub fun ExtractModelFromJson(snapshotJson: String, opts: Options) -> Result[Brid
 /// Parses `@Export`, `@ReprC`, `@Serialize`, and `@AndroidExport` declarations directly from Lin source text
 /// into a `std.gen.Snapshot` and extracts a validated `BridgeModel`.
 pub fun ExtractModelFromSource(fileName: String, src: String, opts: Options) -> BridgeModel {
-	var model = bridge_core.ExtractBridgeModelFromSource(fileName, src, ProfileForOptions(opts), bridge_core.BridgeLimits.Default())
+	var model = bridge_core.ExtractBridgeModelFromSource(
+		fileName,
+		src,
+		ProfileForOptions(opts),
+		bridge_core.BridgeLimits.Default(),
+	)
 	ValidateOptions(opts, var model.diagnostics)
 	model
 }
