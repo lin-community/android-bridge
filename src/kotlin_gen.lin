@@ -37,18 +37,9 @@ fun RenderKotlinEnum(en: BridgeEnum) -> String {
 			vi += 1
 		}
 	}
-	sb.Append("""
-
-		    companion object {
-		        @JvmStatic
-		        fun fromRaw(value: Int): 
-		""")
+	sb.Append("\n    companion object {\n        @JvmStatic\n        fun fromRaw(value: Int): ")
 	sb.Append(en.kotlinName)
-	sb.Append("""
-		 =
-		            entries.firstOrNull { it.rawValue == value }
-		                ?: throw IllegalArgumentException("Unknown 
-		""")
+	sb.Append(" =\n            entries.firstOrNull { it.rawValue == value }\n                ?: throw IllegalArgumentException(\"Unknown ")
 	sb.Append(en.kotlinName)
 	sb.Append(" rawValue: $value\")\n    }\n}\n")
 	sb.Build()

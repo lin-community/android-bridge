@@ -28,28 +28,28 @@ pub struct AndroidCallback {
 pub struct AndroidSkip {}
 
 /// Typed representation of a Lin type mapped onto the Android JNI / Kotlin bridge ABI.
-pub type BridgeType = bridge_core.BridgeType
+pub alias BridgeType = bridge_core.BridgeType
 
 /// A single field in an exported struct (`@ReprC`, `@Serialize`, or `@AndroidExport`).
-pub type BridgeField = bridge_core.BridgeField
+pub alias BridgeField = bridge_core.BridgeField
 
 /// An exported struct definition shared between Lin C ABI and Kotlin data classes.
-pub type BridgeStruct = bridge_core.BridgeStruct
+pub alias BridgeStruct = bridge_core.BridgeStruct
 
 /// A single variant of an exported integer-backed or unit enum.
-pub type BridgeEnumVariant = bridge_core.BridgeEnumVariant
+pub alias BridgeEnumVariant = bridge_core.BridgeEnumVariant
 
 /// An exported enum definition mapped to a Kotlin `enum class`.
-pub type BridgeEnum = bridge_core.BridgeEnum
+pub alias BridgeEnum = bridge_core.BridgeEnum
 
 /// A parameter in an exported bridge function.
-pub type BridgeParam = bridge_core.BridgeParam
+pub alias BridgeParam = bridge_core.BridgeParam
 
 /// An exported Lin function forwarded through C JNI glue to a Kotlin wrapper method.
-pub type BridgeFunc = bridge_core.BridgeFunc
+pub alias BridgeFunc = bridge_core.BridgeFunc
 
 /// Extracted, validated bridge IR ready for C JNI and Kotlin code generation.
-pub type BridgeModel = bridge_core.BridgeModel
+pub alias BridgeModel = bridge_core.BridgeModel
 
 /// Configuration controlling Android JNI C glue and Kotlin wrapper generation.
 pub struct Options {
