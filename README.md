@@ -1,8 +1,8 @@
 # android-bridge
 
-Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator with a Gradle/NDK starter template for 16KB page-aligned Android shared libraries (`.so`).
+English | [简体中文](README.zh-CN.md)
 
-基于 `std.gen` 的纯 Lin Android JNI 与 Kotlin 桥接代码生成器，附带支持 16KB 页对齐 `.so` 的 Gradle/NDK 工程模板。
+Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator with a Gradle/NDK starter template for 16KB page-aligned Android shared libraries (`.so`).
 
 ## Features
 
@@ -18,6 +18,9 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 - **Idiomatic Kotlin Wrapper (`<Class>.kt`)**:
   - `object` (default, with `@JvmStatic external fun`) or `class` (with `companion object`) loading `System.loadLibrary("<lib>")`.
   - Kotlin `data class` (with `contentEquals`/`contentHashCode` for `ByteArray` fields), `enum class` with `fromRaw(Int)`, Kotlin keyword backtick escaping, and safe typed wrapper methods.
+- **Async coroutines & GlobalRef callbacks (`@AndroidExport(async = true)` / `@AndroidCallback`)**:
+  - JNI C glue saves `JavaVM*` (`g_lin_jvm`), guards callbacks with `AttachCurrentThread` / `DetachCurrentThread`, manages listener lifetimes via `NewGlobalRef` / `DeleteGlobalRef`, and checks/clears pending exceptions (`ExceptionCheck` / `ExceptionClear`).
+  - Kotlin wrapper emits `suspend fun` backed by `withContext(Dispatchers.IO)` and `suspendCancellableCoroutine`, plus `AutoCloseable` listener handles with `AtomicBoolean` double-close guards.
 - **Android 15+ 16KB Page-Aligned Starter Template (`templates/android/`)**:
   - `build.gradle.kts`, `CMakeLists.txt`, and `build-android.sh` targeting `aarch64-android` (`arm64-v8a`, 16KB `p_align = 0x4000`) and `x86_64-android` (`x86_64`).
 
@@ -25,9 +28,11 @@ Pure-Lin, zero-dependency `std.gen` Android JNI C glue & Kotlin bridge generator
 
 ## Installation
 
+Requires Lin `>= 0.22.0`.
+
 ```toml
 [dependencies]
-"lin-community/android-bridge" = "0.1.9"
+"lin-community/android-bridge" = "0.1.10"
 ```
 
 ```bash
@@ -45,7 +50,7 @@ version = "0.1.0"
 entry = "src"
 
 [dependencies]
-"lin-community/android-bridge" = "0.1.9"
+"lin-community/android-bridge" = "0.1.10"
 
 [[generators]]
 name = "android_jni"
@@ -86,7 +91,7 @@ lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_
 
 | Symptom / Error | Root Cause | Resolution / Workaround |
 | --- | --- | --- |
-| `UnsatisfiedLinkError: dlopen failed: cannot locate symbol "__libc_start_main"` on `System.loadLibrary()` | **`LIN_ISSUES.md #ISSUE-091` (pending upstream fix in Lin > 0.21.0)**: `Lin 0.21.0` `aarch64-android` / `x86_64-android` `--shared` emits a dead `_start` stub and a spurious `.rela.dyn` dynamic relocation for glibc's `__libc_start_main`, which Android Bionic `libc.so` does not provide. | **Temporary post-build workaround (until upstream fix lands)**: parse ELF64 `.rela.dyn` / `.dynsym` / `.dynstr` and rewrite the relocation entry type referencing `__libc_start_main` to `R_AARCH64_NONE` / `R_X86_64_NONE` (`0`) so Android's dynamic linker skips the dead stub. Verify with `llvm-readelf --relocs --dyn-syms lib<name>.so \| grep __libc_start_main`. |
+| `UnsatisfiedLinkError: dlopen failed: cannot locate symbol "__libc_start_main"` on `System.loadLibrary()` | Older toolchains (e.g. Lin `0.21.0`) emitted a dead `_start` stub and a spurious `.rela.dyn` dynamic relocation for glibc's `__libc_start_main` in `aarch64-android` / `x86_64-android` `--shared` builds, which Android Bionic `libc.so` does not provide. | Upgrade to Lin `>= 0.22.0`. If building on an older toolchain, rewrite the `.rela.dyn` relocation referencing `__libc_start_main` to `R_AARCH64_NONE` / `R_X86_64_NONE` (`0`) and verify with `llvm-readelf --relocs --dyn-syms lib<name>.so \| grep __libc_start_main`. |
 | Android 15+ rejects `.so` (`LOAD segment not aligned at 16384`) | Native shared library ELF `LOAD` segments lack 16KB (`0x4000`) alignment, or APK packages `.so` compressed. | Enable `-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` and `-Wl,-z,max-page-size=16384` in `CMakeLists.txt`, plus `packaging { jniLibs { useLegacyPackaging = false } }` in `build.gradle.kts`. Verify with `llvm-readelf -l lib<name>.so` and `zipalign -c -P 16 -v 4 app.apk`. |
 | `UnsatisfiedLinkError: dlopen failed: library "lib<name>_core.so" not found` | Prebuilt Lin core `.so` is missing from `src/main/jniLibs/<abi>/`, ABI is filtered out, or `LIN_CORE_LIB_NAME` mismatches. | Place both `arm64-v8a` and `x86_64` builds under `src/main/jniLibs/<abi>/lib<name>_core.so`, confirm `abiFilters` includes them, and match `LIN_CORE_LIB_NAME` in `CMakeLists.txt`. |
 | `UnsatisfiedLinkError: No implementation found for ...` | Package, class, `useObject` (`object` vs `class`), or method name diverged between Kotlin and generated C `Java_<pkg>_<Class>_<method>`. | Ensure `Options.packageName`, `className`, and `useObject` match the Kotlin caller, re-run the `std.gen` generator, and check JNI mangling (`_` -> `_1`, `.` -> `_`). |

@@ -1,5 +1,7 @@
 # android-bridge
 
+[English](README.md) | 简体中文
+
 基于 `std.gen` 的纯 Lin 零依赖 Android JNI C 胶水代码与 Kotlin 桥接生成器，附带支持 16KB 页对齐 Android 共享库（`.so`）的 Gradle/NDK 工程模板。
 
 ## 功能特性
@@ -16,6 +18,9 @@
 - **地道 Kotlin 封装层（`<Class>.kt`）**：
   - 生成加载 `System.loadLibrary("<lib>")` 的 `object`（默认，带 `@JvmStatic external fun`）或 `class`（带 `companion object`）。
   - 生成 Kotlin `data class`（对 `ByteArray` 字段自动实现 `contentEquals`/`contentHashCode`）、带 `fromRaw(Int)` 的 `enum class`、Kotlin 关键字反引号转义以及安全强类型包装方法。
+- **异步协程与 GlobalRef 回调（`@AndroidExport(async = true)` / `@AndroidCallback`）**：
+  - JNI C 胶水层保存 `JavaVM*`（`g_lin_jvm`），通过 `AttachCurrentThread` / `DetachCurrentThread` 守卫回调线程，使用 `NewGlobalRef` / `DeleteGlobalRef` 管理监听器生命周期，并检查/清理挂起异常（`ExceptionCheck` / `ExceptionClear`）。
+  - Kotlin 封装层生成基于 `withContext(Dispatchers.IO)` 与 `suspendCancellableCoroutine` 的 `suspend fun`，以及带 `AtomicBoolean` 双重关闭防护的 `AutoCloseable` 订阅句柄。
 - **Android 15+ 16KB 页对齐入门模板（`templates/android/`）**：
   - 提供面向 `aarch64-android`（`arm64-v8a`，16KB `p_align = 0x4000`）与 `x86_64-android`（`x86_64`）的 `build.gradle.kts`、`CMakeLists.txt` 与 `build-android.sh`。
 
@@ -23,10 +28,14 @@
 
 ## 安装
 
-使用 Lin 包管理器添加依赖并拉取：
+需要 Lin `>= 0.22.0`。
+
+```toml
+[dependencies]
+"lin-community/android-bridge" = "0.1.10"
+```
 
 ```bash
-lin add lin-community/android-bridge
 lin fetch
 ```
 
@@ -78,7 +87,7 @@ lin build . --target x86_64-android  --shared -o src/main/jniLibs/x86_64/liblin_
 
 | 现象 / 报错 | 根因 | 解决方法 / 临时绕过 |
 | --- | --- | --- |
-| `System.loadLibrary()` 报错 `UnsatisfiedLinkError: dlopen failed: cannot locate symbol "__libc_start_main"` | **`LIN_ISSUES.md #ISSUE-091`（待 Lin > 0.21.0 上游修复）**：`Lin 0.21.0` 的 `aarch64-android` / `x86_64-android` `--shared` 产物误发死 `_start` 桩并在 `.rela.dyn` 中产生对 glibc `__libc_start_main` 的动态重定位，而 Android Bionic `libc.so` 不提供该符号。 | **临时构建后绕过（待上游修复）**：解析 ELF64 `.rela.dyn` / `.dynsym` / `.dynstr`，将指向 `__libc_start_main` 的重定位类型改写为 `R_AARCH64_NONE` / `R_X86_64_NONE`（`0`），Android 动态链接器即跳过该死桩项。可用 `llvm-readelf --relocs --dyn-syms lib<name>.so \| grep __libc_start_main` 验证。 |
+| `System.loadLibrary()` 报错 `UnsatisfiedLinkError: dlopen failed: cannot locate symbol "__libc_start_main"` | 旧版工具链（如 Lin `0.21.0`）在 `aarch64-android` / `x86_64-android` `--shared` 产物中误发死 `_start` 桩并在 `.rela.dyn` 中产生对 glibc `__libc_start_main` 的动态重定位，而 Android Bionic `libc.so` 不提供该符号。 | 请升级至 Lin `>= 0.22.0`。如仍在旧版工具链上构建，可将 `.rela.dyn` 中指向 `__libc_start_main` 的重定位类型改写为 `R_AARCH64_NONE` / `R_X86_64_NONE`（`0`），并用 `llvm-readelf --relocs --dyn-syms lib<name>.so \| grep __libc_start_main` 验证。 |
 | Android 15+ 拒绝加载 `.so`（`LOAD segment not aligned at 16384`） | 动态库 ELF `LOAD` 段未按 16KB（`0x4000`）对齐，或 APK 中 `.so` 被压缩打包。 | 在 `CMakeLists.txt` 中开启 `-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` 与 `-Wl,-z,max-page-size=16384`，并在 `build.gradle.kts` 中设置 `packaging { jniLibs { useLegacyPackaging = false } }`。用 `llvm-readelf -l lib<name>.so` 与 `zipalign -c -P 16 -v 4 app.apk` 校验。 |
 | `UnsatisfiedLinkError: dlopen failed: library "lib<name>_core.so" not found` | `src/main/jniLibs/<abi>/` 缺少预编译 Lin 核心 `.so`、`abiFilters` 未包含对应 ABI，或 `LIN_CORE_LIB_NAME` 不一致。 | 确保 `arm64-v8a` 与 `x86_64` 产物均放入 `src/main/jniLibs/<abi>/lib<name>_core.so`，核对 `abiFilters` 及 `CMakeLists.txt` 中的 `LIN_CORE_LIB_NAME`。 |
 | `UnsatisfiedLinkError: No implementation found for ...` | Kotlin 侧包名、类名、`useObject`（`object` / `class`）或方法名与生成的 C 符号 `Java_<pkg>_<Class>_<method>` 不匹配。 | 确认 `Options.packageName`、`className`、`useObject` 与 Kotlin 调用端一致并重新运行 `std.gen` 生成器；注意 JNI 修饰规则（`_` -> `_1`、`.` -> `_`）。 |
