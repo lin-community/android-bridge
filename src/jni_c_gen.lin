@@ -455,12 +455,47 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	}
 
 	// JNI_OnLoad
+	var hasAsyncOrCb = false
+	if opts.emitCoroutines {
+		for fn in funcs {
+			if fn.isAsync || fn.isCallback || fn.callbackEvent.Len() > 0 {
+				hasAsyncOrCb = true
+				break
+			}
+		}
+	}
+	if hasAsyncOrCb {
+		sb.Append("static JavaVM* g_lin_jvm = NULL;\n\n")
+		sb.Append("static JNIEnv* lin_jni_attach_env(bool* did_attach) {\n")
+		sb.Append("    if (did_attach != NULL) { *did_attach = false; }\n")
+		sb.Append("    if (g_lin_jvm == NULL) { return NULL; }\n")
+		sb.Append("    JNIEnv* env = NULL;\n")
+		sb.Append("    jint status = (*g_lin_jvm)->GetEnv(g_lin_jvm, (void**)&env, " + jniVer + ");\n")
+		sb.Append("    if (status == JNI_OK) { return env; }\n")
+		sb.Append("    if (status == JNI_EDETACHED) {\n")
+		sb.Append("        if ((*g_lin_jvm)->AttachCurrentThread(g_lin_jvm, (void**)&env, NULL) == JNI_OK) {\n")
+		sb.Append("            if (did_attach != NULL) { *did_attach = true; }\n")
+		sb.Append("            return env;\n")
+		sb.Append("        }\n")
+		sb.Append("    }\n")
+		sb.Append("    return NULL;\n")
+		sb.Append("}\n\n")
+		sb.Append("static void lin_jni_detach_env(bool did_attach) {\n")
+		sb.Append("    if (did_attach && g_lin_jvm != NULL) {\n")
+		sb.Append("        (*g_lin_jvm)->DetachCurrentThread(g_lin_jvm);\n")
+		sb.Append("    }\n")
+		sb.Append("}\n\n")
+	}
+
 	sb.Append("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {\n")
 	sb.Append("    (void)reserved;\n")
 	sb.Append("    JNIEnv* env = NULL;\n")
 	sb.Append("    if (vm == NULL || (*vm)->GetEnv(vm, (void**)&env, " + jniVer + ") != JNI_OK) {\n")
 	sb.Append("        return JNI_ERR;\n")
 	sb.Append("    }\n")
+	if hasAsyncOrCb {
+		sb.Append("    g_lin_jvm = vm;\n")
+	}
 	sb.Append("    return " + jniVer + ";\n")
 	sb.Append("}\n")
 
@@ -468,6 +503,119 @@ pub fun GenerateJniC(model: BridgeModel, opts: Options) -> String {
 	for fn in funcs {
 		sb.Append("\n")
 		sb.Append(RenderJniFunctionStub(fn, opts, structs, enums))
+	}
+
+	if hasAsyncOrCb {
+		for fn in funcs {
+			if fn.isCallback || fn.callbackEvent.Len() > 0 {
+				let evName = if fn.callbackEvent.Len() > 0 {
+					fn.callbackEvent
+				} else {
+					fn.linName
+				}
+				let holderSym = "g_lin_cb_" + evName
+				let midSym = "g_lin_cb_mid_" + evName
+				let recvDecl = if opts.useObject {
+					"jclass clazz"
+				} else {
+					"jobject thiz"
+				}
+				let recvName = if opts.useObject { "clazz" } else { "thiz" }
+				let regSym = JniFuncSymbol(opts.packageName, opts.className, "nativeRegister_" + evName)
+				let unregSym = JniFuncSymbol(opts.packageName, opts.className, "nativeUnregister_" + evName)
+				sb.Append("\nstatic jobject " + holderSym + " = NULL;\n")
+				sb.Append("static jmethodID " + midSym + " = NULL;\n\n")
+				sb.Append("JNIEXPORT void JNICALL " + regSym + "(JNIEnv* env, " + recvDecl + ", jobject listener) {\n")
+				sb.Append("    (void)" + recvName + ";\n")
+				sb.Append("    if (" + holderSym + " != NULL) {\n")
+				sb.Append("        (*env)->DeleteGlobalRef(env, " + holderSym + ");\n")
+				sb.Append("        " + holderSym + " = NULL;\n")
+				sb.Append("        " + midSym + " = NULL;\n")
+				sb.Append("    }\n")
+				sb.Append("    if (listener == NULL) { return; }\n")
+				sb.Append("    jclass lcls = (*env)->GetObjectClass(env, listener);\n")
+				sb.Append("    if (lcls == NULL) { return; }\n")
+				let jniSigSb = StringBuilder.New()
+				jniSigSb.Append("(")
+				for p in fn.params {
+					match p.typ {
+						.Bool => jniSigSb.Append("Z")
+						.I8 => jniSigSb.Append("B")
+						.I16 => jniSigSb.Append("S")
+						.I32 | .Enum(_) => jniSigSb.Append("I")
+						.I64 | .U64 | .RawPtr(_) => jniSigSb.Append("J")
+						.F32 => jniSigSb.Append("F")
+						.F64 => jniSigSb.Append("D")
+						.String => jniSigSb.Append("Ljava/lang/String;")
+						.Bytes => jniSigSb.Append("[B")
+						_ => jniSigSb.Append("Ljava/lang/Object;")
+					}
+				}
+				jniSigSb.Append(")V")
+				sb.Append(#"    jmethodID mid = (*env)->GetMethodID(env, lcls, "onEvent", ""# + jniSigSb.Build() + "\");\n")
+				sb.Append("    (*env)->DeleteLocalRef(env, lcls);\n")
+				sb.Append("    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return; }\n")
+				sb.Append("    if (mid == NULL) { return; }\n")
+				sb.Append("    " + holderSym + " = (*env)->NewGlobalRef(env, listener);\n")
+				sb.Append("    if (" + holderSym + " != NULL) { " + midSym + " = mid; }\n")
+				sb.Append("}\n\n")
+				sb.Append("JNIEXPORT void JNICALL " + unregSym + "(JNIEnv* env, " + recvDecl + ") {\n")
+				sb.Append("    (void)" + recvName + ";\n")
+				sb.Append("    if (" + holderSym + " != NULL) {\n")
+				sb.Append("        (*env)->DeleteGlobalRef(env, " + holderSym + ");\n")
+				sb.Append("        " + holderSym + " = NULL;\n")
+				sb.Append("        " + midSym + " = NULL;\n")
+				sb.Append("    }\n")
+				sb.Append("}\n\n")
+				sb.Append("#if defined(__GNUC__) || defined(__clang__)\n")
+				sb.Append("__attribute__((unused))\n")
+				sb.Append("#endif\n")
+				sb.Append("static void lin_dispatch_" + evName + "(")
+				var dpFirst = true
+				for p in fn.params {
+					if !dpFirst {
+						sb.Append(", ")
+					}
+					dpFirst = false
+					sb.Append(CTypeForField(p.typ, structs, enums) + " " + p.name)
+				}
+				if dpFirst {
+					sb.Append("void")
+				}
+				sb.Append(") {\n")
+				sb.Append("    if (" + holderSym + " == NULL || " + midSym + " == NULL) { return; }\n")
+				sb.Append("    bool did_attach = false;\n")
+				sb.Append("    JNIEnv* env = lin_jni_attach_env(&did_attach);\n")
+				sb.Append("    if (env == NULL) { return; }\n")
+				let fwdArgs: List[String] = []
+				for p in fn.params {
+					match p.typ {
+						.String => {
+							sb.Append("    jstring j_" + p.name + " = (*env)->NewStringUTF(env, " +
+								p.name + " != NULL ? " + p.name + #" : "");\#n"#)
+							fwdArgs.Push("j_" + p.name)
+						}
+						.Bool => fwdArgs.Push(p.name + " ? JNI_TRUE : JNI_FALSE")
+						_ => fwdArgs.Push(p.name)
+					}
+				}
+				let callMidArgs = if fwdArgs.Len() > 0 {
+					", " + JoinStrings(fwdArgs, ", ")
+				} else {
+					""
+				}
+				sb.Append("    (*env)->CallVoidMethod(env, " + holderSym + ", " + midSym + callMidArgs + ");\n")
+				for p in fn.params {
+					match p.typ {
+						.String => sb.Append("    if (j_" + p.name + " != NULL) { (*env)->DeleteLocalRef(env, j_" + p.name + "); }\n")
+						_ => {}
+					}
+				}
+				sb.Append("    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); }\n")
+				sb.Append("    lin_jni_detach_env(did_attach);\n")
+				sb.Append("}\n")
+			}
+		}
 	}
 
 	sb.Append("\n#ifdef __cplusplus\n}\n#endif\n")

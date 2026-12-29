@@ -10,6 +10,17 @@ import std.strings
 pub struct AndroidExport {
 	pub name: String = ""
 	pub doc: String = ""
+	pub isAsync: Bool = false
+	pub throwing: Bool = false
+	pub callbackEvent: String = ""
+}
+
+/// Marks a callback/event listener function exposed as a JNI GlobalRef listener pair
+/// and Kotlin `AutoCloseable` subscription handle.
+@Attribute(targets: [.Func, .Method])
+pub struct AndroidCallback {
+	pub event: String = ""
+	pub doc: String = ""
 }
 
 /// Excludes a struct, enum, function, or struct field from Android JNI/Kotlin bridge generation.
@@ -50,6 +61,8 @@ pub struct Options {
 	pub libName: String = "lin_bridge"
 	/// When `true`, emits a Kotlin `object`; when `false`, emits a `class` with `companion object`.
 	pub useObject: Bool = true
+	/// When `true`, emits JNI GlobalRef callback glue and Kotlin `suspend`/listener coroutine wrappers.
+	pub emitCoroutines: Bool = true
 	/// When `true`, automatically exports all Lin `@Export` functions unless marked `@AndroidSkip`.
 	pub includeAllExportAttrs: Bool = true
 	/// When `true`, automatically exports all `@ReprC` structs and enums unless marked `@AndroidSkip`.
@@ -106,6 +119,7 @@ fun ProfileForOptions(opts: Options) -> bridge_core.BridgeProfile {
 	profile.includeAllExportAttrs = opts.includeAllExportAttrs
 	profile.includeReprC = opts.includeReprC
 	profile.includeSerialize = opts.includeSerialize
+	profile.readThrowingAttr = true
 	profile
 }
 

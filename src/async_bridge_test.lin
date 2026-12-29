@@ -1,0 +1,31 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestAndroidCoroutinesAndGlobalRefCallbackCodegen(t: ^testing.Test) {
+	let src = """
+		@AndroidExport(async = true)
+		@Export(symbol = "lin_compute")
+		pub fun Compute(x: I32) -> I32 {
+			x
+		}
+
+		@AndroidCallback(event = "tick")
+		@Export(symbol = "lin_on_tick")
+		pub fun OnTick(seq: I64) -> Unit {}
+		"""
+	let bundle = GenerateFromSource("android_async.lin", src, Options.Default())
+	t.Assert(!bundle.model.HasErrors(), "valid Android async + callback must pass")
+	t.Assert(bundle.jniC.Contains("static JavaVM* g_lin_jvm = NULL;"), "JavaVM saved")
+	t.Assert(bundle.jniC.Contains("AttachCurrentThread"), "thread attach guard")
+	t.Assert(bundle.jniC.Contains("DetachCurrentThread"), "thread detach guard")
+	t.Assert(bundle.jniC.Contains("NewGlobalRef"), "GlobalRef created")
+	t.Assert(bundle.jniC.Contains("DeleteGlobalRef"), "GlobalRef cleaned up")
+	t.Assert(bundle.jniC.Contains("ExceptionCheck") && bundle.jniC.Contains("ExceptionClear"), "JNI exception guard")
+	t.Assert(bundle.kotlin.Contains("suspend fun computeAsync(x: Int): Int"), "Kotlin suspend fun")
+	t.Assert(bundle.kotlin.Contains("withContext(Dispatchers.IO)"), "Dispatchers.IO")
+	t.Assert(bundle.kotlin.Contains("suspendCancellableCoroutine"), "cancellable coroutine")
+	t.Assert(bundle.kotlin.Contains("AutoCloseable"), "AutoCloseable subscription handle")
+	t.Assert(bundle.kotlin.Contains("AtomicBoolean"), "double-close guard")
+}
