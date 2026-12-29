@@ -224,28 +224,37 @@ fun FindLocalPkgDir() -> String {
 	""
 }
 
+fun IsAbsPath(p: String) -> Bool {
+	if p.StartsWith("/") || p.StartsWith("\\") {
+		return true
+	}
+	p.Len() >= 3 && p.ByteAt(1) == b':' && (p.ByteAt(2) == b'/' || p.ByteAt(2) == b'\\')
+}
+
 fun RelPathFromDir(fromDir: String, targetDir: String) -> String {
-	if fromDir.StartsWith("/") {
-		if targetDir.StartsWith("/") {
-			return targetDir
+	let fromNorm = fromDir.Replace("\\", "/")
+	let targetNorm = targetDir.Replace("\\", "/")
+	if IsAbsPath(fromNorm) {
+		if IsAbsPath(targetNorm) {
+			return targetNorm
 		}
 		let cwd = match os.Cwd() {
-			.Ok(p) => p
-			.Err(_) => return targetDir
+			.Ok(p) => p.Replace("\\", "/")
+			.Err(_) => return targetNorm
 		}
-		if targetDir == "." {
+		if targetNorm == "" || targetNorm == "." {
 			return cwd
 		}
-		let cleanTarget = if targetDir.StartsWith("./") {
-			targetDir.Slice(2, targetDir.Len())
+		let cleanTarget = if targetNorm.StartsWith("./") {
+			targetNorm.Slice(2, targetNorm.Len())
 		} else {
-			targetDir
+			targetNorm
 		}
 		return cwd + "/" + cleanTarget
 	}
 	let sb = StringBuilder.New()
 	var segCount = 0
-	for seg in fromDir.Split("/") {
+	for seg in fromNorm.Split("/") {
 		if seg != "" && seg != "." {
 			if segCount > 0 {
 				sb.Append("/")
@@ -254,10 +263,10 @@ fun RelPathFromDir(fromDir: String, targetDir: String) -> String {
 			segCount += 1
 		}
 	}
-	let cleanTarget = if targetDir.StartsWith("./") {
-		targetDir.Slice(2, targetDir.Len())
+	let cleanTarget = if targetNorm.StartsWith("./") {
+		targetNorm.Slice(2, targetNorm.Len())
 	} else {
-		targetDir
+		targetNorm
 	}
 	if cleanTarget != "" && cleanTarget != "." {
 		if segCount > 0 {
