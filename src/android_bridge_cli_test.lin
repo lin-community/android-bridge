@@ -1,0 +1,462 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.gen
+import std.process
+import std.strings
+import std.testing
+
+@Test
+fun TestDiagnosticsForInvalidSignaturesAndCollisions(t: ^testing.Test) {
+	let badParamFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "BadMap"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 10
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_bad_map")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "m"
+				typ: "Map[String, I32]"
+				resolvedType: "Map[String, I32]"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let genericFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "GenId"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 20
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_gen_id")])]
+		typeParams: ["T"]
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let dup1 = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "FirstA"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 30
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
+		typeParams: []
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let dup2 = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SecondB"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 40
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("same_sym")])]
+		typeParams: []
+		params: []
+		retType: "I32"
+		resolvedRetType: "I32"
+	}
+	let badEnum = gen.EnumInfo{
+		name: "Shape"
+		modAlias: ""
+		file: "src/bad.lin"
+		line: 50
+		vis: .Pub
+		attrs: [MakeAttr("AndroidExport", [])]
+		typeParams: []
+		baseType: ""
+		variants: [gen.EnumVariantInfo{ name: "Circle"; payloadTypes: ["F64"] }]
+	}
+
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "bad"
+		modules: []
+		structs: []
+		enums: [badEnum]
+		functions: [badParamFn, genericFn, dup1, dup2]
+	}
+
+	let model = ExtractModel(snap, Options.Default())
+	t.Assert(model.HasErrors())
+	var sawUnsupported = false
+	var sawGeneric = false
+	var sawDupSym = false
+	var sawAlgEnum = false
+	for d in model.diagnostics {
+		if d.message.Contains("unsupported Android bridge parameter type") {
+			sawUnsupported = true
+		}
+		if d.message.Contains("generic function") {
+			sawGeneric = true
+		}
+		if d.message.Contains("duplicate exported C symbol") {
+			sawDupSym = true
+		}
+		if d.message.Contains("algebraic enum") {
+			sawAlgEnum = true
+		}
+	}
+	t.Assert(sawUnsupported, "expected unsupported parameter diagnostic")
+	t.Assert(sawGeneric, "expected generic function diagnostic")
+	t.Assert(sawDupSym, "expected duplicate C symbol diagnostic")
+	t.Assert(sawAlgEnum, "expected algebraic enum diagnostic")
+
+	// IB-1 regression: BuildGenOutput must NOT register files when model has errors
+	let errOut = BuildGenOutput(snap, Options.Default())
+	t.Equal(errOut.files.Len(), 0, "BuildGenOutput must not emit files on error")
+	t.Assert(errOut.diagnostics.Len() >= 4)
+}
+
+@Test
+fun TestRunInputStaleFileCleanupAndCliOverrides(t: ^testing.Test) {
+	let sampleJson = #"{"schemaVersion":1,"projectDir":"app","modules":[],"structs":[],"enums":[],"functions":[{"owner":"","traitName":"","name":"MobileAdd","modAlias":"","file":"src/lib.lin","line":4,"vis":"pub","attrs":[{"name":"Export","modAlias":"","line":3,"args":[{"name":"","value":"lin_mobile_add"}]}],"typeParams":[],"params":[{"name":"a","type":"I64","resolvedType":"I64","isVar":false,"isSelf":false,"isVariadic":false},{"name":"b","type":"I64","resolvedType":"I64","isVar":false,"isSelf":false,"isVariadic":false}],"retType":"I64","resolvedRetType":"I64"}]}"#
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let outDir = tmp + "/gen_out"
+	let diagPath = tmp + "/diag.txt"
+	let inp = gen.Input{
+		phase: .Sem
+		projectDir: "."
+		outputDir: outDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: sampleJson
+		diagOutPath: diagPath
+	}
+
+	let opts1 = Options{
+		packageName: "com.demo.v1"
+		className: "OldBridge"
+		libName: "old_lib"
+	}
+	t.Equal(RunInput(inp, opts1), 0)
+	t.Assert(fs.Exists(outDir + "/old_lib_jni.c"))
+	t.Assert(fs.Exists(outDir + "/OldBridge.kt"))
+
+	// Second run with new filenames must clean up stale files via `.lin_gen_manifest`.
+	let opts2 = Options{
+		packageName: "com.demo.v2"
+		className: "NewBridge"
+		libName: "new_lib"
+	}
+	t.Equal(RunInput(inp, opts2), 0)
+	t.Assert(fs.Exists(outDir + "/new_lib_jni.c"))
+	t.Assert(fs.Exists(outDir + "/NewBridge.kt"))
+	t.Assert(!fs.Exists(outDir + "/old_lib_jni.c"), "stale C glue should be removed")
+	t.Assert(!fs.Exists(outDir + "/OldBridge.kt"), "stale Kotlin file should be removed")
+
+	// Empty snapshot produces diagnostic and exit code 1.
+	let badInp = gen.Input{
+		phase: .Sem
+		projectDir: "."
+		outputDir: outDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: ""
+		diagOutPath: diagPath
+	}
+	t.Equal(RunInput(badInp, opts2), 1)
+	t.Assert((fs.ReadText(diagPath).Ok() ?? "").Contains("error|lin.toml|1|"))
+
+	// IB-1 regression: RunInput with model validation errors must not write files
+	let errOutDir = tmp + "/android_err_out"
+	let errDiagPath = tmp + "/android_err_diag.txt"
+	let errModelInp = gen.Input{
+		phase: .Sem
+		projectDir: "."
+		outputDir: errOutDir
+		inputs: []
+		snapshotPath: ""
+		snapshotJson: sampleJson
+		diagOutPath: errDiagPath
+	}
+	t.Equal(RunInput(errModelInp, Options{ packageName: "bad..pkg"; className: "Bridge"; libName: "lib" }), 1)
+	t.Assert(!fs.Exists(errOutDir + "/lib_jni.c"))
+	t.Assert(!fs.Exists(errOutDir + "/Bridge.kt"))
+	t.Assert((fs.ReadText(errDiagPath).Ok() ?? "").Contains("invalid Android packageName"))
+
+	// CLI flag overrides
+	let cfg = ApplyEnvAndArgsOverrides(Options.Default(), [
+		"gen", "--package", "org.lin.sdk", "--class", "SdkBridge", "--lib", "lin_sdk", "--c-out",
+		"jni/sdk.c", "--kt-out", "kt/Sdk.kt", "--class-wrapper", "--no-banner", "--snapshot",
+		"snap.json", "--out-dir", "out",
+	])
+	t.Equal(cfg.opts.packageName, "org.lin.sdk")
+	t.Equal(cfg.opts.className, "SdkBridge")
+	t.Equal(cfg.opts.libName, "lin_sdk")
+	t.Equal(cfg.opts.EffectiveCFileName(), "jni/sdk.c")
+	t.Equal(cfg.opts.EffectiveKotlinFileName(), "kt/Sdk.kt")
+	t.Assert(!cfg.opts.useObject)
+	t.Assert(!cfg.opts.emitBanner)
+	t.Equal(cfg.customSnapPath, "snap.json")
+	t.Equal(cfg.customOutDir, "out")
+}
+
+@Test
+fun TestEndToEndStdGenAndAndroid16KBSOCrossCompile(t: ^testing.Test) {
+	let linBin = FindLocalLinBinary()
+	let pkgDir = FindLocalPkgDir()
+	if linBin == "" || pkgDir == "" {
+		t.Skip("local lin compiler or android-bridge package directory not found")
+		return
+	}
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let appDir = tmp + "/android_e2e_app"
+	t.Assert(fs.EnsureDir(appDir + "/src").Ok() != .None)
+
+	let relPkg = RelPathFromDir(appDir, pkgDir)
+	let tomlSrc = """
+		[package]
+		name = "android_e2e_app"
+		version = "0.1.0"
+		entry = "src"
+
+		[dependencies]
+		android_bridge = { path = "__PKG_DIR__" }
+
+		[[generators]]
+		name = "android_jni"
+		phase = "sem"
+		entry = "bridge_gen.lin"
+		output = "generated/android"
+		""".Replace(
+		"__PKG_DIR__",
+		relPkg,
+	)
+
+	let genEntry = """
+		import android_bridge
+
+		pub fun Main() -> I64 {
+			let opts = android_bridge.Options{
+				packageName: "com.example.demo"
+				className: "DemoBridge"
+				libName: "demo_android"
+			}
+			android_bridge.RunCliWithOptions(opts)
+		}
+		"""
+
+	let libSrc = """
+		@Export("lin_demo_add")
+		@NoGC
+		pub fun DemoAdd(a: I64, b: I64) -> I64 {
+			a + b
+		}
+		"""
+
+	t.Assert(fs.WriteText(appDir + "/lin.toml", tomlSrc).Ok() != .None)
+	if fs.Exists(pkgDir + "/lin.lock") {
+		match fs.ReadText(pkgDir + "/lin.lock") {
+			.Ok(lockSrc) => t.Assert(fs.WriteText(appDir + "/lin.lock", lockSrc).Ok() != .None)
+			.Err(_) => {}
+		}
+	}
+	t.Assert(fs.WriteText(appDir + "/bridge_gen.lin", genEntry).Ok() != .None)
+	t.Assert(fs.WriteText(appDir + "/src/lib.lin", libSrc).Ok() != .None)
+
+	// 1. Run `lin check` to trigger `[[generators]]` (phase = "sem") via `std.gen`
+	t.Equal(
+		RunProcessStatus(linBin, ["check", appDir]),
+		0,
+		"std.gen phase=sem android-bridge generator must pass lin check",
+	)
+
+	let genC = fs.ReadText(appDir + "/generated/android/demo_android_jni.c").Ok() ?? ""
+	let genKt = fs.ReadText(appDir + "/generated/android/DemoBridge.kt").Ok() ?? ""
+	t.Assert(genC.Contains("Java_com_example_demo_DemoBridge_demoAdd"), "generated JNI C must contain mangled symbol")
+	t.Assert(
+		genC.Contains("extern int64_t lin_demo_add(int64_t a, int64_t b);"),
+		"generated JNI C must declare extern lin_demo_add",
+	)
+	t.Assert(genKt.Contains(#"System.loadLibrary("demo_android")"#), "generated Kotlin must load demo_android")
+	t.Assert(genKt.Contains("external fun demoAdd(a: Long, b: Long): Long"), "generated Kotlin must declare demoAdd")
+
+	// 2. Cross-compile a real 16KB-aligned Android arm64-v8a `.so` via `lin build --target aarch64-android --shared`
+	let arm64So = tmp + "/libdemo_android_arm64.so"
+	t.Equal(
+		RunProcessStatus(
+			linBin,
+			[
+				"build", appDir + "/src/lib.lin", "--target", "aarch64-android", "--shared", "-o",
+				arm64So,
+			],
+		),
+		0,
+		"lin build --target aarch64-android --shared must succeed",
+	)
+
+	let ab = fs.ReadText(arm64So).Ok() ?? ""
+	t.Assert(ab.Len() > 16384, "android arm64 .so should be non-empty")
+	t.Equal(ab.ByteAt(0) as I64, 0x7F)
+	t.Equal(ab.ByteAt(1) as I64, b'E' as I64)
+	t.Equal(ab.ByteAt(2) as I64, b'L' as I64)
+	t.Equal(ab.ByteAt(3) as I64, b'F' as I64)
+	t.Equal(ReadU16LE(ab, 16), 3) // ET_DYN
+	t.Equal(ReadU16LE(ab, 18), 183) // EM_AARCH64
+	// Verify first PT_LOAD segment has 16KB alignment (p_align == 0x4000)
+	let phdr1Off = 64 + 56
+	t.Equal(ReadU32LE(ab, phdr1Off), 1) // PT_LOAD
+	t.Equal(ReadU64LE(ab, phdr1Off + 48), 0x4000) // 16KB p_align
+	t.Assert(ab.Contains("libc.so"), "android .so must link Bionic libc.so")
+	t.Assert(!ab.Contains("libc.so.6"), "android .so must not link glibc libc.so.6")
+	t.Assert(ab.Contains("lin_demo_add"), "android .so must export lin_demo_add")
+
+	// 3. Cross-compile Android x86_64 `.so` (emulator)
+	let x64So = tmp + "/libdemo_android_x64.so"
+	t.Equal(
+		RunProcessStatus(
+			linBin,
+			[
+				"build", appDir + "/src/lib.lin", "--target", "x86_64-android", "--shared", "-o",
+				x64So,
+			],
+		),
+		0,
+		"lin build --target x86_64-android --shared must succeed",
+	)
+	let xb = fs.ReadText(x64So).Ok() ?? ""
+	t.Equal(ReadU16LE(xb, 16), 3) // ET_DYN
+	t.Equal(ReadU16LE(xb, 18), 62) // EM_X86_64
+	t.Assert(xb.Contains("libc.so"), "android x86_64 .so must link Bionic libc.so")
+	t.Assert(xb.Contains("lin_demo_add"), "android x86_64 .so must export lin_demo_add")
+}
+
+@Test
+fun TestP0AndroidCodegenRegressions(t: ^testing.Test) {
+	// AB-1a: isLet=true emits `val`, isLet=false emits `var`
+	// AB-1b: Empty enum class emits `;` before `companion object`
+	// AB-1c: Nested @ReprC struct field JNI signature matches Kotlin class descriptor `Lpkg/Name;`, not `[B`
+	let emptyEnum = gen.EnumInfo{
+		name: "EmptyFlag"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 1
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		baseType: "I32"
+		variants: []
+	}
+	let innerHeader = gen.StructInfo{
+		name: "Header"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 5
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "immutableId"
+				line: 6
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "mutableCount"
+				line: 7
+				typ: "I32"
+				resolvedType: "I32"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+	let outerReprC = gen.StructInfo{
+		name: "Envelope"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 12
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "header"
+				line: 13
+				typ: "Header"
+				resolvedType: "Header"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+		]
+	}
+	let fnSend = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SendEnvelope"
+		modAlias: ""
+		file: "src/p0.lin"
+		line: 20
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_send_env")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "env"
+				typ: "Envelope"
+				resolvedType: "Envelope"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "p0_test"
+		modules: []
+		structs: [innerHeader, outerReprC]
+		enums: [emptyEnum]
+		functions: [fnSend]
+	}
+	let opts = Options{
+		packageName: "com.acme.net"
+		className: "NetBridge"
+		libName: "net_core"
+	}
+	let bundle = Generate(snap, opts)
+	t.Assert(!bundle.model.HasErrors())
+
+	// AB-1a
+	t.Assert(bundle.kotlin.Contains("    val immutableId: Long,\n"))
+	t.Assert(bundle.kotlin.Contains("    var mutableCount: Int\n"))
+	// AB-1b
+	t.Assert(bundle.kotlin.Contains("""
+		enum class EmptyFlag(val rawValue: Int) {
+		    ;
+
+		    companion object {
+		"""))
+	// AB-1c: Kotlin field is `val header: Header` and JNI GetFieldID uses `Lcom/acme/net/Header;` (not `[B`)
+	t.Assert(bundle.kotlin.Contains("    val header: Header\n"))
+	t.Assert(bundle.jniC.Contains(#"GetFieldID(env, cls, "header", "Lcom/acme/net/Header;")"#))
+	t.Assert(!bundle.jniC.Contains(#"GetFieldID(env, cls, "header", "[B")"#))
+}

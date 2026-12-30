@@ -1,0 +1,422 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.gen
+import std.process
+import std.strings
+import std.testing
+
+@Test
+fun TestSnapshotModelExtractionAndCodegenGoldens(t: ^testing.Test) {
+	let pointStruct = gen.StructInfo{
+		name: "Vec2"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 5
+		vis: .Pub
+		attrs: [
+			MakeAttr("ReprC", []),
+			MakeAttr("AndroidExport", [MakeNamedArg("doc", "2D vector in C ABI layout.")]),
+		]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "x"
+				line: 6
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "y"
+				line: 7
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+
+	let payloadStruct = gen.StructInfo{
+		name: "Packet"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 12
+		vis: .Pub
+		attrs: [MakeAttr("Serialize", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 13
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "body"
+				line: 14
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+
+	let statusEnum = gen.EnumInfo{
+		name: "StatusCode"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 20
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		baseType: "I32"
+		variants: [
+			gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] },
+			gen.EnumVariantInfo{ name: "Invalid"; payloadTypes: [] },
+		]
+	}
+
+	let fnAdd = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "AddNumbers"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 30
+		vis: .Pub
+		attrs: [
+			MakeAttr("Export", [MakePosArg("lin_add_numbers")]),
+			MakeAttr("AndroidExport", [MakeNamedArg("doc", "Adds two 64-bit numbers.")]),
+		]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "a"
+				typ: "I64"
+				resolvedType: "I64"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "b"
+				typ: "I64"
+				resolvedType: "I64"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "I64"
+		resolvedRetType: "I64"
+	}
+
+	let fnGreet = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "GreetUser"
+		modAlias: ""
+		file: "src/text.lin"
+		line: 40
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_greet_user")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "name"
+				typ: "String"
+				resolvedType: "String"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "String"
+		resolvedRetType: "String"
+	}
+
+	let fnHash = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "HashBytes"
+		modAlias: ""
+		file: "src/crypto.lin"
+		line: 50
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_hash_bytes")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "data"
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "List[U8]"
+		resolvedRetType: "List[U8]"
+	}
+
+	let fnScale = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "ScaleVec"
+		modAlias: ""
+		file: "src/math.lin"
+		line: 60
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_scale_vec")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "v"
+				typ: "Vec2"
+				resolvedType: "Vec2"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "factor"
+				typ: "F32"
+				resolvedType: "F32"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Vec2"
+		resolvedRetType: "Vec2"
+	}
+
+	let fnCheckStatus = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "CheckStatus"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 70
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_check_status")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "in"
+				typ: "StatusCode"
+				resolvedType: "StatusCode"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "strict"
+				typ: "Bool"
+				resolvedType: "Bool"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "StatusCode"
+		resolvedRetType: "StatusCode"
+	}
+
+	let fnSkipped = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "HiddenFn"
+		modAlias: ""
+		file: "src/net.lin"
+		line: 80
+		vis: .Pub
+		attrs: [
+			MakeAttr("Export", [MakePosArg("lin_hidden")]),
+			MakeAttr("AndroidSkip", []),
+		]
+		typeParams: []
+		params: []
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "demo"
+		modules: []
+		structs: [payloadStruct, pointStruct]
+		enums: [statusEnum]
+		functions: [fnHash, fnAdd, fnScale, fnSkipped, fnGreet, fnCheckStatus]
+	}
+
+	let opts = Options{
+		packageName: "com.acme.my_app"
+		className: "CoreBridge"
+		libName: "acme_core"
+	}
+	let bundle = Generate(snap, opts)
+	t.Assert(!bundle.model.HasErrors(), "expected zero diagnostics")
+	t.Equal(bundle.cFileName, "acme_core_jni.c")
+	t.Equal(bundle.kotlinFileName, "CoreBridge.kt")
+
+	// Verify C JNI glue golden sections
+	let c = bundle.jniC
+	t.Assert(c.Contains("#include <jni.h>"))
+	t.Assert(c.Contains("JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)"))
+	t.Assert(c.Contains("return JNI_VERSION_1_6;"))
+	t.Assert(c.Contains("lin_jni_throw_runtime_exception"))
+	t.Assert(c.Contains("extern int64_t lin_add_numbers(int64_t a, int64_t b);"))
+	t.Assert(c.Contains("extern const char* lin_greet_user(const char* name_ptr, int64_t name_len);"))
+	t.Assert(c.Contains("extern const uint8_t* lin_hash_bytes(const uint8_t* data_ptr, int64_t data_len, int64_t* out_len);"))
+	t.Assert(c.Contains("extern Vec2 lin_scale_vec(const Vec2* v, float factor);"))
+	t.Assert(c.Contains("JNIEXPORT jlong JNICALL Java_com_acme_my_1app_CoreBridge_addNumbers(JNIEnv* env, jclass clazz, jlong a, jlong b)"))
+	t.Assert(c.Contains("JNIEXPORT jstring JNICALL Java_com_acme_my_1app_CoreBridge_greetUser(JNIEnv* env, jclass clazz, jstring name)"))
+	t.Assert(c.Contains("(*env)->GetStringUTFChars(env, name, NULL)"))
+	t.Assert(c.Contains("(*env)->ReleaseStringUTFChars(env, name, c_name_ptr)"))
+	t.Assert(c.Contains("(*env)->GetByteArrayElements(env, data, NULL)"))
+	t.Assert(c.Contains("(*env)->ReleaseByteArrayElements(env, data, c_data_elems, JNI_ABORT)"))
+	t.Assert(c.Contains("(*env)->NewByteArray(env, (jsize)out_len)"))
+	t.Assert(c.Contains("lin_jni_unmarshal_Vec2"))
+	t.Assert(c.Contains("lin_jni_marshal_Vec2"))
+	t.Assert(c.Contains("JNIEXPORT jint JNICALL Java_com_acme_my_1app_CoreBridge_nativeCheckStatus("))
+	t.Assert(!c.Contains("lin_hidden"))
+
+	// Verify Kotlin wrapper golden sections
+	let kt = bundle.kotlin
+	t.Assert(kt.Contains("package com.acme.my_app"))
+	t.Assert(kt.Contains("enum class StatusCode(val rawValue: Int)"))
+	t.Assert(kt.Contains("fun fromRaw(value: Int): StatusCode"))
+	t.Assert(kt.Contains("data class Vec2(\n    var x: Double,\n    var y: Double\n)"))
+	t.Assert(kt.Contains("""
+		data class Packet(
+		    val id: Long,
+		    var body: ByteArray
+		) {
+		"""))
+	t.Assert(kt.Contains("body.contentEquals(other.body)"))
+	t.Assert(kt.Contains("object CoreBridge {"))
+	t.Assert(kt.Contains(#"System.loadLibrary("acme_core")"#))
+	t.Assert(kt.Contains("external fun addNumbers(a: Long, b: Long): Long"))
+	t.Assert(kt.Contains("external fun greetUser(name: String): String"))
+	t.Assert(kt.Contains("external fun hashBytes(data: ByteArray): ByteArray"))
+	t.Assert(kt.Contains("external fun scaleVec(v: Vec2, factor: Float): Vec2"))
+	t.Assert(kt.Contains("private external fun nativeCheckStatus(`in`: Int, strict: Boolean): Int"))
+	t.Assert(kt.Contains("fun checkStatus(`in`: StatusCode, strict: Boolean): StatusCode"))
+	t.Assert(kt.Contains("return StatusCode.fromRaw(nativeCheckStatus(`in`.rawValue, strict))"))
+	t.Assert(!kt.Contains("hiddenFn"))
+
+	// Class wrapper mode (`useObject = false`)
+	let clsOpts = Options{
+		packageName: "com.acme.my_app"
+		className: "CoreBridge"
+		libName: "acme_core"
+		useObject: false
+	}
+	let clsBundle = Generate(snap, clsOpts)
+	t.Assert(clsBundle.kotlin.Contains("""
+		class CoreBridge {
+		    companion object {
+		        init {
+		            System.loadLibrary("acme_core")
+		"""))
+	t.Assert(clsBundle.jniC.Contains("(JNIEnv* env, jobject thiz, jlong a, jlong b)"))
+}
+
+@Test
+fun TestGenAttrOptionDefaultsAndTrimmedMetadata(t: ^testing.Test) {
+	let noArgsFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "NoArgsFn"
+		modAlias: ""
+		file: "src/attrs.lin"
+		line: 3
+		vis: .Pub
+		attrs: [MakeAttr("Export", []), MakeAttr("AndroidExport", [])]
+		typeParams: []
+		params: []
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let paddedFn = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "PaddedFn"
+		modAlias: ""
+		file: "src/attrs.lin"
+		line: 8
+		vis: .Pub
+		attrs: [
+			MakeAttr("Export", [MakePosArg(" lin_padded ")]),
+			MakeAttr(
+				"AndroidExport",
+				[MakeNamedArg("name", " paddedFn "), MakeNamedArg("doc", "  padded docs  ")],
+			),
+		]
+		typeParams: []
+		params: []
+		retType: "Unit"
+		resolvedRetType: "Unit"
+	}
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "attrs"
+		modules: []
+		structs: []
+		enums: []
+		functions: [noArgsFn, paddedFn]
+	}
+	// 0.20.0 `AttrInfo.Arg -> ?String` must fall back to defaults when an argument is absent.
+	let model = ExtractModel(snap, Options.Default())
+	t.Assert(!model.HasErrors())
+	t.Equal(model.functions.Len(), 2)
+	t.Equal(model.functions[0].cSymbol, "NoArgsFn")
+	t.Equal(model.functions[0].kotlinName, "noArgsFn")
+	t.Equal(model.functions[0].doc, "")
+	t.Equal(model.functions[1].cSymbol, "lin_padded")
+	t.Equal(model.functions[1].kotlinName, "paddedFn")
+	t.Equal(model.functions[1].doc, "padded docs")
+
+	// `ParseSnapshot` GenError is surfaced as structured text rather than an unsupported diagnostic.
+	match ExtractModelFromJson("", Options.Default()) {
+		.Ok(_) => t.Assert(false, "empty snapshot JSON must fail")
+		.Err(msg) => t.Assert(msg.Contains("empty semantic snapshot JSON"), "unexpected error: " + msg)
+	}
+}
+
+@Test
+fun TestDirectSourceExtraction(t: ^testing.Test) {
+	let linSrc = """
+		@ReprC
+		pub struct Rect {
+			pub width: I32
+			pub height: I32
+		}
+
+		@Export("lin_rect_area")
+		pub fun RectArea(r: Rect) -> I64 {
+			(r.width as I64) * (r.height as I64)
+		}
+
+		@Export("lin_ping")
+		pub fun Ping() -> Unit {}
+		"""
+	let bundle = GenerateFromSource("src/geom.lin", linSrc, Options.Default())
+	t.Assert(!bundle.model.HasErrors())
+	t.Equal(bundle.model.structs.Len(), 1)
+	t.Equal(bundle.model.functions.Len(), 2)
+	t.Assert(bundle.jniC.Contains("extern int64_t lin_rect_area(const Rect* r);"))
+	t.Assert(bundle.jniC.Contains("extern void lin_ping(void);"))
+	t.Assert(bundle.kotlin.Contains("external fun rectArea(r: Rect): Long"))
+	t.Assert(bundle.kotlin.Contains("external fun ping()\n"))
+}

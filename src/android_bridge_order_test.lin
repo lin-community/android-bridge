@@ -1,0 +1,277 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.gen
+import std.process
+import std.strings
+import std.testing
+
+@Test
+fun TestEnumFindClassUsesInternalNameNotDescriptor(t: ^testing.Test) {
+	// P0 regression: JNI FindClass requires slash-separated internal class name ("com/pkg/Mode" or "Mode"),
+	// NOT a field descriptor ("Lcom/pkg/Mode;"), while GetStaticMethodID keeps "(I)Lcom/pkg/Mode;".
+	let src = """
+		@ReprC
+		pub enum(I32) Mode {
+			Idle = 0
+			Active = 1
+		}
+
+		@ReprC
+		pub struct State {
+			pub mode: Mode
+		}
+
+		@Export("lin_eval_state")
+		pub fun EvalState(s: State) -> State { s }
+		"""
+
+	// 1. Packaged Kotlin class
+	let pkgBundle = GenerateFromSource("src/enum_find.lin", src, Options{
+		packageName: "com.acme.app"
+		className: "AppBridge"
+		libName: "app_core"
+	})
+	t.Assert(!pkgBundle.model.HasErrors())
+	let pc = pkgBundle.jniC
+	t.Assert(pc.Contains(#"(*env)->FindClass(env, "com/acme/app/Mode")"#))
+	t.Assert(!pc.Contains(#"(*env)->FindClass(env, "Lcom/acme/app/Mode;")"#))
+	t.Assert(!pc.Contains("FindClass(env, \"L"))
+	t.Assert(pc.Contains(#"(*env)->GetStaticMethodID(env, cls, "fromRaw", "(I)Lcom/acme/app/Mode;")"#))
+	t.Assert(pc.Contains(#"(*env)->FindClass(env, "com/acme/app/State")"#))
+
+	// 2. Default (empty) package
+	let defBundle = GenerateFromSource(
+		"src/enum_find_def.lin",
+		src,
+		Options{ packageName: ""; className: "AppBridge"; libName: "app_core" },
+	)
+	t.Assert(!defBundle.model.HasErrors())
+	let dc = defBundle.jniC
+	t.Assert(dc.Contains(#"(*env)->FindClass(env, "Mode")"#))
+	t.Assert(!dc.Contains(#"(*env)->FindClass(env, "LMode;")"#))
+	t.Assert(!dc.Contains("FindClass(env, \"L"))
+	t.Assert(dc.Contains(#"(*env)->GetStaticMethodID(env, cls, "fromRaw", "(I)LMode;")"#))
+	t.Assert(dc.Contains(#"(*env)->FindClass(env, "State")"#))
+}
+
+@Test
+fun TestReprCStructFfiSafeDiagnosticsAndSerializeStillAllowed(t: ^testing.Test) {
+	// P0 regression: Lin SEM042 forbids String, List[U8], and non-@ReprC structs/enums inside @ReprC structs.
+	// android-bridge must reject them with clear diagnostics instead of emitting broken NewGlobalRef / (jstring) casts.
+	let badReprCSrc = """
+		@Serialize
+		pub struct SerInner {
+			pub note: String
+		}
+
+		@AndroidExport
+		pub enum(I32) PlainEnum {
+			One = 0
+		}
+
+		@ReprC
+		pub struct BadStruct {
+			pub label: String
+			pub data: List[U8]
+			pub nested: SerInner
+			pub kind: PlainEnum
+		}
+
+		@Export("lin_bad_struct")
+		pub fun BadFn(s: BadStruct) -> BadStruct { s }
+		"""
+	let badBundle = GenerateFromSource("src/bad_reprc.lin", badReprCSrc, Options.Default())
+	t.Assert(badBundle.model.HasErrors(), "non-FFI-safe @ReprC fields must produce error diagnostics")
+	var sawStr = false
+	var sawBytes = false
+	var sawNested = false
+	var sawEnum = false
+	for d in badBundle.model.diagnostics {
+		if d.message.Contains("SEM042") && d.message.Contains("label") && d.message.Contains("String") {
+			sawStr = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("data") && d.message.Contains("List[U8]") {
+			sawBytes = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("nested") && d.message.Contains("SerInner") {
+			sawNested = true
+		}
+		if d.message.Contains("SEM042") && d.message.Contains("kind") && d.message.Contains("PlainEnum") {
+			sawEnum = true
+		}
+	}
+	t.Assert(sawStr, "expected SEM042 diagnostic for @ReprC String field")
+	t.Assert(sawBytes, "expected SEM042 diagnostic for @ReprC List[U8] field")
+	t.Assert(sawNested, "expected SEM042 diagnostic for @ReprC nested @Serialize struct field")
+	t.Assert(sawEnum, "expected SEM042 diagnostic for @ReprC non-@ReprC enum field")
+
+	// Even in raw generated C, never emit broken NewGlobalRef or (jstring)/(jbyteArray) pointer casts.
+	t.Assert(!badBundle.jniC.Contains("NewGlobalRef"))
+	t.Assert(!badBundle.jniC.Contains("DeleteGlobalRef"))
+	t.Assert(!badBundle.jniC.Contains("(jstring)(val->"))
+	t.Assert(!badBundle.jniC.Contains("(jbyteArray)(val->"))
+
+	// BuildGenOutput must block file emission when SEM042 diagnostics are present.
+	let badSnap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "bad_reprc"
+		modules: []
+		structs: [
+			gen.StructInfo{
+				name: "BadStr"
+				modAlias: ""
+				file: "src/bad_reprc.lin"
+				line: 2
+				vis: .Pub
+				attrs: [MakeAttr("ReprC", [])]
+				typeParams: []
+				fields: [
+					gen.FieldInfo{
+						name: "text"
+						line: 3
+						typ: "String"
+						resolvedType: "String"
+						vis: .Pub
+						isLet: false
+						attrs: []
+					},
+				]
+			},
+		]
+		enums: []
+		functions: []
+	}
+	let errOut = BuildGenOutput(badSnap, Options.Default())
+	t.Equal(errOut.files.Len(), 0, "BuildGenOutput must not emit files when @ReprC has SEM042 errors")
+	t.Assert(errOut.diagnostics.Len() >= 1)
+
+	// @Serialize structs with String/List[U8] AND top-level @Export functions with String/List[U8]/@Serialize remain supported.
+	let goodSrc = """
+		@Serialize
+		pub struct Message {
+			pub title: String
+			pub body: List[U8]
+		}
+
+		@Export("lin_echo_str")
+		pub fun EchoStr(s: String) -> String { s }
+
+		@Export("lin_echo_bytes")
+		pub fun EchoBytes(b: List[U8]) -> List[U8] { b }
+
+		@Export("lin_echo_msg")
+		pub fun EchoMsg(m: Message) -> Message { m }
+		"""
+	let goodBundle = GenerateFromSource("src/good_ser.lin", goodSrc, Options{
+		packageName: "com.acme.msg"
+		className: "MsgBridge"
+		libName: "msg_core"
+	})
+	t.Assert(
+		!goodBundle.model.HasErrors(),
+		"@Serialize String/List[U8] and top-level String/Bytes functions must remain valid",
+	)
+	t.Assert(goodBundle.kotlin.Contains("data class Message("))
+	t.Assert(goodBundle.kotlin.Contains("var title: String,"))
+	t.Assert(goodBundle.kotlin.Contains("var body: ByteArray"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->GetStringUTFChars(env, s, NULL)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->NewStringUTF(env, c_res)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->GetByteArrayElements(env, b, NULL)"))
+	t.Assert(goodBundle.jniC.Contains("(*env)->NewByteArray(env, (jsize)out_len)"))
+	t.Assert(!goodBundle.jniC.Contains("typedef struct Message Message;"))
+	t.Assert(!goodBundle.jniC.Contains("NewGlobalRef"))
+}
+
+@Test
+fun TestNestedReprCTopologicalOrderAlphaBeforeZetaCompiles(t: ^testing.Test) {
+	// P0 regression: Outer struct `Alpha` sorts alphabetically before its nested dependencies `Middle` and `Zeta`.
+	// Generated C must emit `struct Zeta` -> `struct Middle` -> `struct Alpha` so host C compilation succeeds.
+	let src = """
+		@ReprC
+		pub enum(I32) Mode {
+			Idle = 0
+			Active = 1
+		}
+
+		@ReprC
+		pub struct Alpha {
+			pub zeta: Zeta
+			pub mid: Middle
+			pub mode: Mode
+			pub raw: *U8
+		}
+
+		@ReprC
+		pub struct Middle {
+			pub inner: Zeta
+			pub weight: F32
+		}
+
+		@ReprC
+		pub struct Zeta {
+			pub x: F64
+			pub y: F64
+		}
+
+		@Export("lin_eval_alpha")
+		pub fun EvalAlpha(a: Alpha) -> Alpha { a }
+		"""
+	let opts = Options{
+		packageName: "com.acme.topo"
+		className: "TopoBridge"
+		libName: "topo_core"
+	}
+	let bundle = GenerateFromSource("src/topo.lin", src, opts)
+	t.Assert(!bundle.model.HasErrors(), "acyclic nested @ReprC structs must validate cleanly")
+	let c = bundle.jniC
+
+	// Verify strict topological definition order: Zeta < Middle < Alpha.
+	let idxZeta = c.IndexOf("struct Zeta {")
+	let idxMiddle = c.IndexOf("struct Middle {")
+	let idxAlpha = c.IndexOf("struct Alpha {")
+	let zPos = idxZeta ?? -1
+	let mPos = idxMiddle ?? -1
+	let aPos = idxAlpha ?? -1
+	t.Assert(zPos >= 0 && mPos >= 0 && aPos >= 0, "all three C structs must be emitted")
+	t.Assert(zPos < mPos, "struct Zeta must be defined before struct Middle")
+	t.Assert(mPos < aPos, "struct Middle must be defined before struct Alpha")
+	t.Assert(c.Contains(#"(*env)->FindClass(env, "com/acme/topo/Mode")"#))
+	t.Assert(!c.Contains("FindClass(env, \"L"))
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let jniPath = tmp + "/jni.h"
+	let cPath = tmp + "/topo_core_jni.c"
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
+	t.Assert(fs.WriteText(cPath, c).Ok() != .None)
+	let cc = FindCCompiler()
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
+	}
+	let out = RunProcessCapture(cc, ["-std=c11", "-Wall", "-Wextra", "-fsyntax-only", "-I", tmp, cPath])
+	t.Assert(out.status == 0, "generated JNI C for Alpha->Middle->Zeta must compile cleanly: " + out.stderr)
+}
+
+@Bench
+fun BenchAndroidBridgeCodegen(b: ^testing.Bench) {
+	let src = """
+		@ReprC
+		pub struct Rect {
+			pub width: I32
+			pub height: I32
+		}
+
+		@Export("lin_area")
+		pub fun Area(r: Rect) -> I64 { (r.width as I64) * (r.height as I64) }
+
+		@Export("lin_echo")
+		pub fun Echo(s: String) -> String { s }
+		"""
+	let opts = Options.Default()
+	let model = ExtractModelFromSource("src/bench.lin", src, opts)
+	b.Iter { =>
+		let out = GenerateFromModel(model, opts)
+		b.Keep(out.jniC.Len() + out.kotlin.Len())
+	}
+}

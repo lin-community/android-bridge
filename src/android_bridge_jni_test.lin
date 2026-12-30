@@ -1,0 +1,333 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.gen
+import std.process
+import std.strings
+import std.testing
+
+@Test
+fun TestGeneratedJniCCompilesAndHandlesNestedStructAndEnumFields(t: ^testing.Test) {
+	// Nested @ReprC structs, @ReprC enum fields, primitives, and raw pointers in @ReprC structs
+	// alongside @Serialize structs (with String/List[U8]) and top-level String/Bytes functions.
+	let statusEnum = gen.EnumInfo{
+		name: "Status"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 1
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		baseType: "I32"
+		variants: [
+			gen.EnumVariantInfo{ name: "Ok"; payloadTypes: [] },
+			gen.EnumVariantInfo{ name: "Failed"; payloadTypes: [] },
+		]
+	}
+	let vec2 = gen.StructInfo{
+		name: "Vec2"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 5
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "x"
+				line: 6
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "y"
+				line: 7
+				typ: "F64"
+				resolvedType: "F64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+		]
+	}
+	let header = gen.StructInfo{
+		name: "Header"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 10
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 11
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "flags"
+				line: 12
+				typ: "U32"
+				resolvedType: "U32"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+	let payload = gen.StructInfo{
+		name: "Payload"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 14
+		vis: .Pub
+		attrs: [MakeAttr("Serialize", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "id"
+				line: 15
+				typ: "I64"
+				resolvedType: "I64"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "label"
+				line: 16
+				typ: "String"
+				resolvedType: "String"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "body"
+				line: 17
+				typ: "List[U8]"
+				resolvedType: "List[U8]"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+	let envelope = gen.StructInfo{
+		name: "Envelope"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 20
+		vis: .Pub
+		attrs: [MakeAttr("ReprC", [])]
+		typeParams: []
+		fields: [
+			gen.FieldInfo{
+				name: "header"
+				line: 21
+				typ: "Header"
+				resolvedType: "Header"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "status"
+				line: 22
+				typ: "Status"
+				resolvedType: "Status"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "inner"
+				line: 23
+				typ: "Vec2"
+				resolvedType: "Vec2"
+				vis: .Pub
+				isLet: true
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "flag"
+				line: 24
+				typ: "Bool"
+				resolvedType: "Bool"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+			gen.FieldInfo{
+				name: "raw"
+				line: 25
+				typ: "*U8"
+				resolvedType: "*U8"
+				vis: .Pub
+				isLet: false
+				attrs: []
+			},
+		]
+	}
+	let fnSend = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SendEnvelope"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 30
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_send_envelope")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "envelope"
+				typ: "Envelope"
+				resolvedType: "Envelope"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+			gen.ParamInfo{
+				name: "status"
+				typ: "Status"
+				resolvedType: "Status"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Envelope"
+		resolvedRetType: "Envelope"
+	}
+	let fnEcho = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "EchoStatus"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 40
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_echo_status")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "status"
+				typ: "Status"
+				resolvedType: "Status"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Status"
+		resolvedRetType: "Status"
+	}
+	let fnSendPayload = gen.FuncInfo{
+		owner: ""
+		traitName: ""
+		name: "SendPayload"
+		modAlias: ""
+		file: "src/nested.lin"
+		line: 50
+		vis: .Pub
+		attrs: [MakeAttr("Export", [MakePosArg("lin_send_payload")])]
+		typeParams: []
+		params: [
+			gen.ParamInfo{
+				name: "p"
+				typ: "Payload"
+				resolvedType: "Payload"
+				isVar: false
+				isSelf: false
+				isVariadic: false
+			},
+		]
+		retType: "Payload"
+		resolvedRetType: "Payload"
+	}
+	let snap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "nested_android"
+		modules: []
+		structs: [vec2, header, payload, envelope]
+		enums: [statusEnum]
+		functions: [fnSend, fnEcho, fnSendPayload]
+	}
+	let opts = Options{
+		packageName: "com.acme.nested"
+		className: "NestedBridge"
+		libName: "nested_core"
+	}
+	let bundle = Generate(snap, opts)
+	t.Assert(!bundle.model.HasErrors())
+	let c = bundle.jniC
+
+	// C typedefs are emitted only for @ReprC structs (not @Serialize Payload).
+	t.Assert(c.Contains("typedef struct Header Header;"))
+	t.Assert(c.Contains("typedef struct Envelope Envelope;"))
+	t.Assert(c.Contains("typedef struct Vec2 Vec2;"))
+	t.Assert(!c.Contains("typedef struct Payload Payload;"))
+	t.Assert(c.Contains("struct Envelope {"))
+	t.Assert(c.Contains("    Header header;"))
+	t.Assert(c.Contains("    Status status;"))
+	t.Assert(c.Contains("    Vec2 inner;"))
+
+	// No broken NewGlobalRef / DeleteGlobalRef / (jstring) cast patterns anywhere in generated C.
+	t.Assert(!c.Contains("NewGlobalRef"))
+	t.Assert(!c.Contains("DeleteGlobalRef"))
+	t.Assert(!c.Contains("lin_jni_release_"))
+	t.Assert(!c.Contains("(jstring)(val->"))
+	t.Assert(!c.Contains("(jbyteArray)(val->"))
+
+	// Enum fields use object signatures with rawValue conversion and internal class name in FindClass.
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/nested/Status;")"#))
+	t.Assert(c.Contains("GetObjectField(env, obj, fid_status)"))
+	t.Assert(c.Contains("lin_jni_enum_get_raw_Status"))
+	t.Assert(c.Contains("lin_jni_enum_to_obj_Status"))
+	t.Assert(c.Contains(#"FindClass(env, "com/acme/nested/Status")"#))
+	t.Assert(!c.Contains(#"FindClass(env, "Lcom/acme/nested/Status;")"#))
+	t.Assert(c.Contains(#"GetStaticMethodID(env, cls, "fromRaw", "(I)Lcom/acme/nested/Status;")"#))
+	t.Assert(c.Contains("lin_jni_enum_to_obj_Status(env, val->status)"))
+	t.Assert(!c.Contains("GetIntField(env, obj, fid_status)"))
+
+	// Nested @ReprC struct fields recursively unmarshal/marshal with local-ref cleanup.
+	t.Assert(c.Contains("lin_jni_unmarshal_Header(env, jv, &out->header)"))
+	t.Assert(c.Contains("lin_jni_marshal_Header(env, &val->header)"))
+	t.Assert(c.Contains("jobject arg"))
+	t.Assert(c.Contains("(*env)->DeleteLocalRef(env, arg"))
+	t.Assert(c.Contains("lin_jni_unmarshal_Vec2(env, jv, &out->inner)"))
+	t.Assert(c.Contains("lin_jni_marshal_Vec2(env, &val->inner)"))
+	t.Assert(c.Contains("static bool lin_jni_unmarshal_Header("))
+	t.Assert(c.Contains("static jobject lin_jni_marshal_Header("))
+
+	// @Serialize Payload is still emitted as a Kotlin data class and bridged as ByteArray.
+	t.Assert(bundle.kotlin.Contains("data class Payload("))
+	t.Assert(bundle.kotlin.Contains("body.contentEquals(other.body)"))
+	t.Assert(bundle.kotlin.Contains("fun sendPayload(p: ByteArray): ByteArray"))
+	t.Assert(c.Contains("extern const uint8_t* lin_send_payload(const uint8_t* p_ptr, int64_t p_len, int64_t* out_len);"))
+
+	// Kotlin enum exposes @JvmStatic fromRaw so JNI can construct enum objects.
+	t.Assert(bundle.kotlin.Contains("@JvmStatic"))
+
+	// Actually compile the generated C (syntax-only, strict warnings) against a minimal jni.h stub.
+	let tmp = t.TempDir().Replace("\\", "/")
+	let jniPath = tmp + "/jni.h"
+	let cPath = tmp + "/nested_core_jni.c"
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
+	t.Assert(fs.WriteText(cPath, c).Ok() != .None)
+	let cc = FindCCompiler()
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
+	}
+	let out = RunProcessCapture(cc, ["-std=c11", "-Wall", "-Wextra", "-fsyntax-only", "-I", tmp, cPath])
+	t.Assert(out.status == 0, "generated JNI C must compile cleanly: " + out.stderr)
+}

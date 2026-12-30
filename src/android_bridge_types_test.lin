@@ -1,0 +1,505 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.gen
+import std.process
+import std.strings
+import std.testing
+
+@Test
+fun TestJniSignaturesArraysNestedClassesGenericsAndKeywordConflicts(t: ^testing.Test) {
+	// 1. JNI signatures for arrays, nested classes, and generic erasure
+	let pkg = "com/acme/sdk"
+	t.Equal(JniTypeSignatureForJvm("ByteArray", pkg), "[B")
+	t.Equal(JniTypeSignatureForJvm("IntArray", pkg), "[I")
+	t.Equal(JniTypeSignatureForJvm("Array<String>", pkg), "[Ljava/lang/String;")
+	t.Equal(JniTypeSignatureForJvm("Array<ByteArray>", pkg), "[[B")
+	t.Equal(JniTypeSignatureForJvm("Array<Int>", pkg), "[Ljava/lang/Integer;")
+	t.Equal(JniTypeSignatureForJvm("Outer.Inner", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("Outer$Inner", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("Outer<Int>.Inner<String>", pkg), "Lcom/acme/sdk/Outer$Inner;")
+	t.Equal(JniTypeSignatureForJvm("List<String>", pkg), "Ljava/util/List;")
+	t.Equal(JniTypeSignatureForJvm("Map<String, List<Int>>", pkg), "Ljava/util/Map;")
+	t.Equal(JniTypeSignatureForJvm("Box<Vec2>", pkg), "Lcom/acme/sdk/Box;")
+	t.Equal(JniTypeSignatureForJvm("java.lang.String", pkg), "Ljava/lang/String;")
+
+	let reprCStruct = BridgeStruct{
+		name: "Vec2"
+		kotlinName: "Vec2"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/lib.lin"
+		line: 1
+		fields: []
+	}
+	let serStruct = BridgeStruct{
+		name: "Packet"
+		kotlinName: "Packet"
+		isReprC: false
+		isSerialize: true
+		doc: ""
+		file: "src/lib.lin"
+		line: 2
+		fields: []
+	}
+	let structs = [reprCStruct, serStruct]
+	let methodFn = BridgeFunc{
+		linName: "Process"
+		cSymbol: "lin_process"
+		kotlinName: "process"
+		doc: ""
+		file: "src/lib.lin"
+		line: 10
+		params: [
+			BridgeParam{
+				name: "v"
+				kotlinName: "v"
+				typ: .Struct("Vec2")
+				rawType: "Vec2"
+			},
+			BridgeParam{
+				name: "p"
+				kotlinName: "p"
+				typ: .Struct("Packet")
+				rawType: "Packet"
+			},
+			BridgeParam{
+				name: "raw"
+				kotlinName: "raw"
+				typ: .Bytes
+				rawType: "List[U8]"
+			},
+			BridgeParam{
+				name: "tag"
+				kotlinName: "tag"
+				typ: .String
+				rawType: "String"
+			},
+		]
+		retType: .Enum("StatusCode")
+		rawRetType: "StatusCode"
+	}
+	t.Equal(JniMethodSignature(methodFn, pkg, structs), "(Lcom/acme/sdk/Vec2;[B[BLjava/lang/String;)I")
+	t.Equal(JniFieldSignature(.Struct("Packet"), pkg, structs), "Lcom/acme/sdk/Packet;")
+	t.Equal(JniFieldSignature(.Enum("StatusCode"), pkg, structs), "Lcom/acme/sdk/StatusCode;")
+
+	// 2. Empty interface produces valid JNI C and Kotlin wrapper
+	let emptySnap = gen.Snapshot{
+		schemaVersion: 1
+		projectDir: "empty_android"
+		modules: []
+		structs: []
+		enums: []
+		functions: []
+	}
+	let emptyBundle = Generate(emptySnap, Options{
+		packageName: "com.acme.empty"
+		className: "EmptyBridge"
+		libName: "empty_core"
+	})
+	t.Assert(!emptyBundle.model.HasErrors())
+	t.Assert(emptyBundle.jniC.Contains("JNI_OnLoad"))
+	t.Assert(emptyBundle.kotlin.Contains("object EmptyBridge {"))
+
+	// 3. Kotlin hard keyword conflicts in methods, params, struct fields, and enum variants + nullable raw ptrs
+	let kwSrc = """
+		@ReprC
+		pub enum(I32) KwMode {
+			object = 0
+			when = 1
+		}
+
+		@ReprC
+		pub struct KwData {
+			pub let val: I64
+			pub var: Bool
+			pub in: I32
+		}
+
+		@Export("lin_kw_op")
+		@AndroidExport(name: "fun")
+		pub fun KwOp(class: I64, is: Bool, ptr: ?*U8) -> I64 {
+			class
+		}
+		"""
+	let kwBundle = GenerateFromSource(
+		"src/kw.lin",
+		kwSrc,
+		Options{ packageName: "com.acme.kw"; className: "KwBridge"; libName: "kw_lib" },
+	)
+	t.Assert(!kwBundle.model.HasErrors())
+	t.Assert(kwBundle.kotlin.Contains("    `object`(0),\n"))
+	t.Assert(kwBundle.kotlin.Contains("    `when`(1);\n"))
+	t.Assert(kwBundle.kotlin.Contains("    val `val`: Long,\n"))
+	t.Assert(kwBundle.kotlin.Contains("    var `var`: Boolean,\n"))
+	t.Assert(kwBundle.kotlin.Contains("    var `in`: Int\n"))
+	t.Assert(kwBundle.kotlin.Contains("external fun `fun`(`class`: Long, `is`: Boolean, ptr: Long): Long"))
+
+	// 4. Optional scalar, callback, multi-return tuple, and duplicate type diagnostics
+	let badSrc = """
+		@ReprC
+		pub struct DupS {
+			pub a: I32
+		}
+
+		@ReprC
+		pub struct DupS {
+			pub b: I32
+		}
+
+		@Export("lin_bad_opt")
+		pub fun BadOpt(x: ?I32, cb: Func(I32) -> I32) -> (I32, I32) {
+			(0, 0)
+		}
+		"""
+	let badBundle = GenerateFromSource("src/bad_edge.lin", badSrc, Options.Default())
+	t.Assert(badBundle.model.HasErrors())
+	var sawDupStruct = false
+	var sawOpt = false
+	var sawCb = false
+	var sawTuple = false
+	for d in badBundle.model.diagnostics {
+		if d.message.Contains("duplicate exported Android struct name") {
+			sawDupStruct = true
+		}
+		if d.message.Contains(#""?I32""#) {
+			sawOpt = true
+		}
+		if d.message.Contains("Func(I32)") {
+			sawCb = true
+		}
+		if d.message.Contains("(I32, I32)") {
+			sawTuple = true
+		}
+	}
+	t.Assert(sawDupStruct)
+	t.Assert(sawOpt)
+	t.Assert(sawCb)
+	t.Assert(sawTuple)
+
+	// 5. Round-trip determinism across reordered declarations
+	let src1 = """
+		@ReprC
+		pub struct First {
+			pub a: I32
+		}
+
+		@ReprC
+		pub struct Second {
+			pub b: I64
+		}
+
+		@Export("lin_f1")
+		pub fun F1(x: First) -> First { x }
+
+		@Export("lin_f2")
+		pub fun F2(y: Second) -> Second { y }
+		"""
+	let src2 = """
+		@Export("lin_f2")
+		pub fun F2(y: Second) -> Second { y }
+
+		@ReprC
+		pub struct Second {
+			pub b: I64
+		}
+
+		@Export("lin_f1")
+		pub fun F1(x: First) -> First { x }
+
+		@ReprC
+		pub struct First {
+			pub a: I32
+		}
+		"""
+	let r1 = GenerateFromSource("src/r1.lin", src1, Options.Default())
+	let r2 = GenerateFromSource("src/r2.lin", src2, Options.Default())
+	t.Equal(r1.jniC, r2.jniC)
+	t.Equal(r1.kotlin, r2.kotlin)
+}
+
+@Test
+fun TestEffectiveKotlinNamesConsistentAcrossCJniAndKotlin(t: ^testing.Test) {
+	// Regression: renamed types (`@AndroidExport(name: ...)`) must resolve consistently everywhere:
+	// JNI field signatures, getters/ctor signatures, C extern prototypes, JNI locals, Kotlin classes and wrappers.
+	let rawPoint = BridgeStruct{
+		name: "RawPoint"
+		kotlinName: "KtPoint"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/override.lin"
+		line: 1
+		fields: [
+			BridgeField{
+				name: "x"
+				kotlinName: "x"
+				typ: .I32
+				rawType: "I32"
+				isLet: true
+				line: 2
+			},
+		]
+	}
+	let rawStatus = BridgeEnum{
+		name: "RawStatus"
+		kotlinName: "KtStatus"
+		baseType: "I32"
+		isReprC: true
+		doc: ""
+		file: "src/override.lin"
+		line: 10
+		variants: [BridgeEnumVariant{ name: "Ok"; rawValue: 0 }]
+	}
+	let holder = BridgeStruct{
+		name: "RawHolder"
+		kotlinName: "KtHolder"
+		isReprC: true
+		isSerialize: false
+		doc: ""
+		file: "src/override.lin"
+		line: 20
+		fields: [
+			BridgeField{
+				name: "point"
+				kotlinName: "point"
+				typ: .Struct("RawPoint")
+				rawType: "RawPoint"
+				isLet: true
+				line: 21
+			},
+			BridgeField{
+				name: "status"
+				kotlinName: "status"
+				typ: .Enum("RawStatus")
+				rawType: "RawStatus"
+				isLet: false
+				line: 22
+			},
+		]
+	}
+	let fnEcho = BridgeFunc{
+		linName: "EchoHolder"
+		cSymbol: "lin_echo_holder"
+		kotlinName: "echoHolder"
+		doc: ""
+		file: "src/override.lin"
+		line: 30
+		params: [
+			BridgeParam{
+				name: "holder"
+				kotlinName: "holder"
+				typ: .Struct("RawHolder")
+				rawType: "RawHolder"
+			},
+			BridgeParam{
+				name: "point"
+				kotlinName: "point"
+				typ: .Struct("RawPoint")
+				rawType: "RawPoint"
+			},
+			BridgeParam{
+				name: "status"
+				kotlinName: "status"
+				typ: .Enum("RawStatus")
+				rawType: "RawStatus"
+			},
+		]
+		retType: .Struct("RawHolder")
+		rawRetType: "RawHolder"
+	}
+	var model = BridgeModel.New()
+	model.AddStruct(rawPoint)
+	model.AddStruct(holder)
+	model.AddEnum(rawStatus)
+	model.AddFunc(fnEcho)
+	let opts = Options{
+		packageName: "com.acme.override"
+		className: "OverrideBridge"
+		libName: "override_core"
+	}
+	let bundle = GenerateFromModel(model, opts)
+	t.Assert(!bundle.model.HasErrors())
+	let pkgSlash = "com/acme/override"
+	// Legacy signature helper and enum-aware helper agree for canonical inputs and struct aliases;
+	// only the enum-aware helper can resolve raw enum aliases to their `@AndroidExport` name.
+	t.Equal(JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs), "Lcom/acme/override/KtPoint;")
+	t.Equal(JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs), "Lcom/acme/override/KtStatus;")
+	t.Equal(
+		JniFieldSignature(.I64, pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.I64, pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignature(.Struct("RawPoint"), pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.Struct("RawPoint"), pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignature(.Enum("KtStatus"), pkgSlash, model.structs),
+		JniFieldSignatureWithEnums(.Enum("KtStatus"), pkgSlash, model.structs, model.enums),
+	)
+	t.Equal(
+		JniFieldSignatureWithEnums(.Enum("RawStatus"), pkgSlash, model.structs, model.enums),
+		"Lcom/acme/override/KtStatus;",
+	)
+	t.Equal(
+		JniFieldSignatureWithEnums(.Struct("KtPoint"), pkgSlash, model.structs, model.enums),
+		"Lcom/acme/override/KtPoint;",
+	)
+
+	let c = bundle.jniC
+	let kt = bundle.kotlin
+	t.Assert(c.Contains("struct KtHolder {"))
+	t.Assert(c.Contains("    KtPoint point;"))
+	t.Assert(c.Contains("    KtStatus status;"))
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "point", "Lcom/acme/override/KtPoint;")"#))
+	t.Assert(c.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/override/KtStatus;")"#))
+	t.Assert(c.Contains(#"GetMethodID(env, cls, "<init>", "(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V")"#))
+	t.Assert(c.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
+	t.Assert(c.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
+	t.Assert(c.Contains("extern KtHolder lin_echo_holder(const KtHolder* holder, const KtPoint* point, KtStatus status);"))
+	t.Assert(c.Contains("KtHolder c_holder;"))
+	t.Assert(c.Contains("KtPoint c_point;"))
+	t.Assert(c.Contains("lin_jni_unmarshal_KtHolder(env, holder, &c_holder)"))
+	t.Assert(c.Contains("lin_jni_unmarshal_KtPoint(env, point, &c_point)"))
+	t.Assert(c.Contains("KtHolder c_res = lin_echo_holder(&c_holder, &c_point, (KtStatus)status);"))
+	t.Assert(c.Contains("return lin_jni_marshal_KtHolder(env, &c_res);"))
+	t.Assert(!c.Contains("RawPoint"))
+	t.Assert(!c.Contains("RawStatus"))
+
+	t.Assert(kt.Contains("data class KtHolder("))
+	t.Assert(kt.Contains("    val point: KtPoint,"))
+	t.Assert(kt.Contains("    var status: KtStatus\n"))
+	t.Assert(kt.Contains("private external fun nativeEchoHolder(holder: KtHolder, point: KtPoint, status: Int): KtHolder"))
+	t.Assert(kt.Contains("fun echoHolder(holder: KtHolder, point: KtPoint, status: KtStatus): KtHolder"))
+	t.Assert(kt.Contains("return nativeEchoHolder(holder, point, status.rawValue)"))
+	t.Assert(!kt.Contains("RawPoint"))
+	t.Assert(!kt.Contains("RawStatus"))
+
+	// Source-level `@AndroidExport(name: ...)` overrides resolve the same way.
+	let src = """
+		@ReprC
+		@AndroidExport(name: "KtPoint")
+		pub struct Point {
+			pub x: I32
+		}
+
+		@ReprC
+		@AndroidExport(name: "KtStatus")
+		pub enum(I32) Status {
+			Ok = 0
+		}
+
+		@ReprC
+		@AndroidExport(name: "KtHolder")
+		pub struct Holder {
+			pub point: Point
+			pub status: Status
+		}
+
+		@Export("lin_hold")
+		pub fun Hold(h: Holder) -> Holder { h }
+		"""
+	let srcBundle = GenerateFromSource("src/override_src.lin", src, opts)
+	t.Assert(!srcBundle.model.HasErrors())
+	t.Assert(srcBundle.kotlin.Contains("data class KtHolder("))
+	t.Assert(srcBundle.kotlin.Contains("    var point: KtPoint,"))
+	t.Assert(srcBundle.kotlin.Contains("    var status: KtStatus\n"))
+	t.Assert(srcBundle.jniC.Contains(#"GetFieldID(env, cls, "point", "Lcom/acme/override/KtPoint;")"#))
+	t.Assert(srcBundle.jniC.Contains(#"GetFieldID(env, cls, "status", "Lcom/acme/override/KtStatus;")"#))
+	t.Assert(srcBundle.jniC.Contains(#"GetMethodID(env, cls, "<init>", "(Lcom/acme/override/KtPoint;Lcom/acme/override/KtStatus;)V")"#))
+	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_get_raw_KtStatus(env, jv)"))
+	t.Assert(srcBundle.jniC.Contains("lin_jni_enum_to_obj_KtStatus(env, val->status)"))
+}
+
+@Test
+fun TestRecursiveByValueStructSelfReferenceGuard(t: ^testing.Test) {
+	// Direct self-reference by value cannot be represented in C (`Node next;` is an incomplete type),
+	// so model validation must reject it instead of emitting uncompilable C typedefs/helpers.
+	let opts = Options{
+		packageName: "com.acme.recursive"
+		className: "RecursiveBridge"
+		libName: "recursive_core"
+	}
+	let selfSrc = """
+		@ReprC
+		pub struct Node {
+			pub value: I32
+			pub next: Node
+		}
+
+		@Export("lin_node")
+		pub fun EchoNode(n: Node) -> Node { n }
+		"""
+	let selfBundle = GenerateFromSource("src/recursive.lin", selfSrc, opts)
+	t.Assert(selfBundle.model.HasErrors(), "direct self-referential struct must be rejected")
+	var sawSelfDiag = false
+	for d in selfBundle.model.diagnostics {
+		if d.message.Contains("recursive by-value struct field") && d.message.Contains("Node.next") {
+			sawSelfDiag = true
+		}
+	}
+	t.Assert(sawSelfDiag, "expected recursive by-value diagnostic for Node.next")
+
+	let selfC = selfBundle.jniC
+	t.Assert(selfC.Contains("struct Node {"))
+	t.Assert(!selfC.Contains("lin_jni_release_Node"))
+
+	// Indirect by-value cycles (A -> B -> A) are rejected as well.
+	let mutualSrc = """
+		@ReprC
+		pub struct Alpha {
+			pub beta: Beta
+		}
+
+		@ReprC
+		pub struct Beta {
+			pub alpha: Alpha
+		}
+		"""
+	let mutualBundle = GenerateFromSource("src/mutual.lin", mutualSrc, opts)
+	t.Assert(mutualBundle.model.HasErrors(), "mutually recursive by-value structs must be rejected")
+	var sawMutualDiag = false
+	for d in mutualBundle.model.diagnostics {
+		if d.message.Contains("recursive by-value struct field") && d.message.Contains("Alpha.beta") {
+			sawMutualDiag = true
+		}
+	}
+	t.Assert(sawMutualDiag, "expected recursive by-value diagnostic for Alpha.beta")
+
+	// Pointer self-reference (`*PtrNode`) is safe: emitted as `void*`, with no recursive release call,
+	// and the generated JNI C must compile cleanly against a minimal jni.h stub.
+	let ptrSrc = """
+		@ReprC
+		pub struct PtrNode {
+			pub value: I32
+			pub next: *PtrNode
+		}
+
+		@Export("lin_ptr_node")
+		pub fun EchoPtr(n: PtrNode) -> PtrNode { n }
+		"""
+	let ptrBundle = GenerateFromSource("src/ptr_node.lin", ptrSrc, opts)
+	t.Assert(!ptrBundle.model.HasErrors(), "pointer self-reference must remain supported")
+	let pc = ptrBundle.jniC
+	t.Assert(pc.Contains("typedef struct PtrNode PtrNode;"))
+	t.Assert(pc.Contains("struct PtrNode {"))
+	t.Assert(pc.Contains("    void* next;"))
+	t.Assert(!pc.Contains("lin_jni_release_PtrNode"))
+	t.Assert(!pc.Contains("NewGlobalRef"))
+	t.Assert(!pc.Contains("lin_jni_unmarshal_PtrNode(env, jv, &out->next"))
+	t.Assert(!pc.Contains("lin_jni_marshal_PtrNode(env, &val->next)"))
+
+	let tmp = t.TempDir().Replace("\\", "/")
+	let jniPath = tmp + "/jni.h"
+	let cPath = tmp + "/recursive_core_jni.c"
+	t.Assert(fs.WriteText(jniPath, MinimalJniHeaderStub()).Ok() != .None)
+	t.Assert(fs.WriteText(cPath, pc).Ok() != .None)
+	let cc = FindCCompiler()
+	if cc.Len() == 0 {
+		t.Skip("no C compiler (cc/clang/gcc) found on PATH; cannot verify generated JNI C compilation")
+		return
+	}
+	let out = RunProcessCapture(cc, ["-std=c11", "-fsyntax-only", "-I", tmp, cPath])
+	t.Assert(out.status == 0, "generated JNI C for pointer self-reference must compile cleanly: " + out.stderr)
+}

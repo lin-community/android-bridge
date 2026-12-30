@@ -1,0 +1,78 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BuildAndroidBenchModel() -> BridgeModel {
+	let src = """
+		@ReprC
+		pub enum(I32) GamePhase {
+			Title = 0
+			Playing = 1
+			Paused = 2
+			GameOver = 3
+		}
+
+		@ReprC
+		pub struct Vec2 {
+			pub x: F32
+			pub y: F32
+		}
+
+		@ReprC
+		pub struct GameState {
+			pub phase: GamePhase
+			pub score: I64
+			pub pos: Vec2
+			pub lives: I32
+		}
+
+		@Export("game_init")
+		pub fun Init(seed: I64, name: String) -> Bool
+
+		@Export("game_step")
+		pub fun Step(dt: F32, state: GameState) -> GameState
+
+		@Export("game_digest")
+		pub fun Digest(payload: Bytes) -> Bytes
+
+		@Export("game_banner")
+		pub fun Banner(label: String) -> String
+
+		@Export("game_reset")
+		pub fun Reset()
+		"""
+	let opts = Options{
+		packageName: "com.example.arcade"
+		className: "GameLoopBridge"
+		libName: "pocket_arcade"
+	}
+	ExtractModelFromSource("bench.lin", src, opts)
+}
+
+@Bench
+fun BenchAndroidGenerateJniC(b: ^testing.Bench) {
+	let model = BuildAndroidBenchModel()
+	let opts = Options{
+		packageName: "com.example.arcade"
+		className: "GameLoopBridge"
+		libName: "pocket_arcade"
+	}
+	b.Iter { =>
+		let out = GenerateJniC(model, opts)
+		b.Keep(out.Len())
+	}
+}
+
+@Bench
+fun BenchAndroidGenerateKotlin(b: ^testing.Bench) {
+	let model = BuildAndroidBenchModel()
+	let opts = Options{
+		packageName: "com.example.arcade"
+		className: "GameLoopBridge"
+		libName: "pocket_arcade"
+	}
+	b.Iter { =>
+		let out = GenerateKotlin(model, opts)
+		b.Keep(out.Len())
+	}
+}
