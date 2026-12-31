@@ -102,6 +102,12 @@ fun FindLocalLinBinary() -> String {
 			return p2
 		}
 	}
+	if fs.Exists("./lin/.lin/toolchains/0.22.0/bin/" + binName) {
+		return "./lin/.lin/toolchains/0.22.0/bin/" + binName
+	}
+	if fs.Exists("../lin/.lin/toolchains/0.22.0/bin/" + binName) {
+		return "../lin/.lin/toolchains/0.22.0/bin/" + binName
+	}
 	if fs.Exists("./lin/.lin/bin/" + binName) {
 		return "./lin/.lin/bin/" + binName
 	}
