@@ -3,8 +3,7 @@
 //! Check from the package root:
 //!   lin check --deny-warnings examples/game_loop_jni.lin
 
-// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-081 (`import android_bridge` fails with PKG009 for hyphenated package names in Lin 0.21.0); use `import src as android_bridge`.
-import src as android_bridge
+import android_bridge
 
 pub fun Main() -> I64 {
 	let opts = android_bridge.Options{
